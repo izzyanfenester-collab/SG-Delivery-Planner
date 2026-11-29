@@ -69,6 +69,25 @@ class RoadSpeedStore875Test {
             assertTrue(reader.candidates(GpsPoint(1.6,103.8)).isEmpty())
         }
     }
+    @Test fun updateRefreshesReaderEvenWhenOldXorFingerprintCollides(){
+        val a=fixture(1,80);val b=fixture(2,90)
+        val snapshot=File(context.noBackupFilesDir,"road-speed-875/current.db")
+        val generation=RoadSpeedStore875::class.java.getDeclaredField("generation").apply { isAccessible=true }
+        RoadSpeedStore875(context).use { reader ->
+            assertTrue(reader.install(ByteArrayInputStream(a.second),a.first))
+            assertTrue(snapshot.setLastModified(4096L))
+            assertEquals(80,reader.candidates(GpsPoint(1.3005,103.8)).single().forward?.kmh)
+            val previousToken=snapshot.lastModified() xor snapshot.length() xor generation.getLong(null)
+            RoadSpeedStore875(context).use { writer ->
+                assertTrue(writer.install(ByteArrayInputStream(b.second),b.first))
+            }
+            // XOR cancels independent changes to the timestamp, file length and generation.
+            val collidingTime=previousToken xor snapshot.length() xor generation.getLong(null)
+            assertTrue(snapshot.setLastModified(collidingTime))
+            assertEquals(90,reader.candidates(GpsPoint(1.3005,103.8)).single().forward?.kmh)
+            assertEquals(2L,reader.metadata?.version)
+        }
+    }
     @Test fun invalidNumericSnapshotWithMatchingHashesCannotReplaceGoodData(){
         val a=fixture(1);val invalid=fixture(2,120)
         RoadSpeedStore875(context).use{store->

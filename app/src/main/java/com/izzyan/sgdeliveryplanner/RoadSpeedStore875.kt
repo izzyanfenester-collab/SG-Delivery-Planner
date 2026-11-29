@@ -40,7 +40,8 @@ internal class RoadSpeedStore875(context:Context):Closeable {
     private val folder=File(app.noBackupFilesDir,"road-speed-875").apply{mkdirs()}
     private val current=File(folder,"current.db")
     private var db:SQLiteDatabase?=null
-    private var stamp=0L
+    private data class SnapshotIdentity(val modified:Long,val length:Long,val generation:Long)
+    private var snapshot:SnapshotIdentity?=null
     private var jurisdiction:List<List<List<GpsPoint>>> = emptyList()
     var metadata:RoadSpeedCatalogInfo875?=null; private set
     private fun open(file:File)=SQLiteDatabase.openDatabase(file.path,null,
@@ -130,12 +131,16 @@ internal class RoadSpeedStore875(context:Context):Closeable {
     }
 
     @Synchronized private fun reopen() = synchronized(installLock) {
-        val next=current.lastModified() xor current.length() xor generation
-        if(db!=null && stamp==next)return@synchronized
-        db?.close();db=open(current);stamp=next
-        val opened=requireNotNull(db)
-        metadata=info(opened)
-        jurisdiction=parseJurisdiction(meta(opened,"boundary"))
+        val next=SnapshotIdentity(current.lastModified(),current.length(),generation)
+        if(db!=null && snapshot==next)return@synchronized
+        // Publish the new reader and identity only after its metadata is readable.
+        val opened=open(current)
+        try {
+            val nextMetadata=info(opened)
+            val nextJurisdiction=parseJurisdiction(meta(opened,"boundary"))
+            db?.close()
+            db=opened;metadata=nextMetadata;jurisdiction=nextJurisdiction;snapshot=next
+        } catch(t:Throwable) {opened.close();throw t}
     }
     @Synchronized fun candidates(point:GpsPoint):List<RoadSpeedSegment875> {
         if(!current.isFile)return emptyList()
@@ -172,7 +177,7 @@ internal class RoadSpeedStore875(context:Context):Closeable {
         }
     }
     private fun contains(point:GpsPoint)=jurisdiction.any{rings->rings.isNotEmpty()&&inRing(point,rings.first())&&rings.drop(1).none{inRing(point,it)}}
-    @Synchronized override fun close(){db?.close();db=null;stamp=0L;metadata=null;jurisdiction=emptyList()}
+    @Synchronized override fun close(){db?.close();db=null;snapshot=null;metadata=null;jurisdiction=emptyList()}
     companion object {
         private val installLock=Any()
         private var generation=0L

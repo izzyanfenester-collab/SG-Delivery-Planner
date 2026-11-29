@@ -100,8 +100,8 @@ internal class OfflineMapPackageManager(context: Context) {
         val request = Request.Builder().url(url).header("User-Agent", "SGDelivery/832 offline maps").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Singapore offline package not published yet (HTTP " + response.code + ")")
-            val text = response.body?.string() ?: throw IOException("Empty offline map metadata")
-            if (text.length > 40_000) throw IOException("Offline map metadata too large")
+            val body = response.body ?: throw IOException("Empty offline map metadata")
+            val text = body.byteStream().use { it.readBoundedUtf8(40_000,"Offline map metadata") }
             return JSONObject(text)
         }
     }
@@ -154,7 +154,10 @@ internal class OfflineMapPackageManager(context: Context) {
                     else -> throw IOException("Unexpected offline map ZIP entry")
                 }
                 if (!found.add(name)) throw IOException("Duplicate offline map ZIP entry")
-                if (output != null) {
+                if (output == null) {
+                    // closeEntry() otherwise drains arbitrarily large decompressed metadata.
+                    input.readBoundedUtf8(40_000,"Offline ZIP metadata")
+                } else {
                     if (entry.isDirectory) throw IOException("Invalid map ZIP directory entry")
                     val expected = if (name == "sg-routing.bin") graphSize else tilesSize
                     val hash = digest()

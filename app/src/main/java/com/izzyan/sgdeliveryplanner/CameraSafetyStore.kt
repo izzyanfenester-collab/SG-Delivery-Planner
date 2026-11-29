@@ -162,8 +162,8 @@ internal class CameraSafetyPrefs(context:Context) {
  */
 internal object CameraSafetyRemote {
     const val URL="https://raw.githubusercontent.com/izzyanfenester-collab/SG-Delivery-Planner/feature/build-865-camera-safety-testing/app/src/main/assets/sg_enforcement_cameras.json"
-    fun download():String {
-        val connection=(URL(URL).openConnection() as HttpURLConnection)
+    fun download(openConnection: () -> HttpURLConnection = { URL(URL).openConnection() as HttpURLConnection }):String {
+        val connection=openConnection()
         connection.connectTimeout=10000
         connection.readTimeout=12000
         connection.setRequestProperty("Accept","application/json")
@@ -172,9 +172,7 @@ internal object CameraSafetyRemote {
             if(connection.responseCode!=200)error("Camera data not published (HTTP ${connection.responseCode})")
             val length=connection.contentLength
             if(length>2_000_000)error("Camera data exceeds safety limit")
-            return connection.inputStream.bufferedReader().use{r->
-                r.readText().also { require(it.length<2_000_000) }
-            }
+            return connection.inputStream.use { it.readBoundedUtf8(2_000_000,"Camera data") }
         } finally{connection.disconnect()}
     }
 }

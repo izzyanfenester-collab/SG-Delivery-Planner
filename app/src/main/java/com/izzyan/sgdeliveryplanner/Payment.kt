@@ -279,35 +279,35 @@ class PaymentLedger(context: Context) {
         return rows
     }
 
-    fun append(record: PaymentRecord): Boolean {
+    fun append(record: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
         require(validPaymentRecord(record)) { "Invalid payment values." }
         val current = read()
         require(current.size < 10000) { "Payment history is full. Back up your records." }
-        return prefs.edit().putString("records", gson.toJson(current + record)).commit()
+        prefs.edit().putString("records", gson.toJson(current + record)).commit()
     }
 
     /** Check both position and value: identical payments on the same date remain distinct. */
-    fun replaceAt(index: Int, original: PaymentRecord, updated: PaymentRecord): Boolean {
+    fun replaceAt(index: Int, original: PaymentRecord, updated: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
         require(validPaymentRecord(updated)) { "Invalid payment values." }
         val records = read().toMutableList()
         require(index in records.indices && records[index] == original) {
             "Payment record changed. Close and reopen it before editing."
         }
         records[index] = updated
-        return prefs.edit().putString("records", gson.toJson(records)).commit()
+        prefs.edit().putString("records", gson.toJson(records)).commit()
     }
 
-    fun deleteAt(index: Int, original: PaymentRecord): Boolean {
+    fun deleteAt(index: Int, original: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
         val records = read().toMutableList()
         require(index in records.indices && records[index] == original) {
             "Payment record changed. Close and reopen it before deleting."
         }
         records.removeAt(index)
-        return prefs.edit().putString("records", gson.toJson(records)).commit()
+        prefs.edit().putString("records", gson.toJson(records)).commit()
     }
 
-    /** Merge instead of overwriting; keep real duplicate entries while making repeated restores idempotent. */
-    fun mergeRestored(imported: List<PaymentRecord>): Int {
+    /** Validate the complete merge before any routes, metadata or photos are committed. */
+    internal fun previewRestore(imported: List<PaymentRecord>): Pair<List<PaymentRecord>, Int> {
         require(imported.size <= 10000 && imported.all(::validPaymentRecord)) { "Invalid backed-up payments." }
         val current = read()
         val currentCounts = current.groupingBy { it }.eachCount()
@@ -317,12 +317,18 @@ class PaymentLedger(context: Context) {
             seen[record] = number
             number > (currentCounts[record] ?: 0)
         }
-        if (extra.isEmpty()) return 0
         require(current.size + extra.size <= 10000) { "Too many payment records to restore." }
-        check(prefs.edit().putString("records", gson.toJson(current + extra)).commit()) {
+        return (current + extra) to extra.size
+    }
+
+    /** Merge instead of overwriting; keep real duplicate entries while making repeated restores idempotent. */
+    fun mergeRestored(imported: List<PaymentRecord>): Int = synchronized(UserDataWriteLock) {
+        val (merged, added) = previewRestore(imported)
+        if (added == 0) return@synchronized 0
+        check(prefs.edit().putString("records", gson.toJson(merged)).commit()) {
             "Payment history could not be saved. Retry restore."
         }
-        return extra.size
+        added
     }
 }
 

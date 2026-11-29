@@ -12,6 +12,22 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class PaymentTaxOverride833Test {
+    @Test fun combinedRestoreLimitIsCheckedBeforeWritingPreferences() {
+        val context=ApplicationProvider.getApplicationContext<Context>()
+        val prefs=context.getSharedPreferences("payment_ledger",Context.MODE_PRIVATE)
+        val first=LocalDate.of(2000,1,1)
+        val existing=(0L until 10000L).associate {first.plusDays(it).toString() to "1.00"}
+        val saved=com.google.gson.Gson().toJson(existing)
+        assertTrue(prefs.edit().putString("tax_overrides_by_date",saved).commit())
+        try {
+            val ledger=PaymentTaxOverrideLedger(context)
+            assertThrows(IllegalArgumentException::class.java) {
+                ledger.mergeRestored(mapOf(first.plusDays(10000).toString() to "2.00"))
+            }
+            assertEquals(saved,prefs.getString("tax_overrides_by_date",null))
+            assertEquals(10000,ledger.read().size)
+        } finally {prefs.edit().remove("tax_overrides_by_date").commit()}
+    }
     @Test fun reportTaxIsDefaultWithManualTaxTakingPriority() {
         assertEquals("25.50", effectivePaymentTaxRm("25.50", null))
         assertEquals("0.00", effectivePaymentTaxRm(null, null))

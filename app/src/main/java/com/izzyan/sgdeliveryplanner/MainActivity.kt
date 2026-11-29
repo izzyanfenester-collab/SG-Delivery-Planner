@@ -102,10 +102,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-fun time(value: String): String = runCatching {
+fun time(value: String): String = time(value,LocalDate.now(ZoneId.of("Asia/Singapore")))
+
+internal fun time(value: String, today: LocalDate): String = runCatching {
     val dateTime = LocalDateTime.parse(value)
     dateTime.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)) +
-        if (dateTime.toLocalDate() != LocalDate.now(ZoneId.of("Asia/Singapore")))
+        if (dateTime.toLocalDate() != today)
             " (${dateTime.toLocalDate()})" else ""
 }.getOrDefault(value)
 
@@ -1029,7 +1031,8 @@ private fun HoldDialog(onDismiss: () -> Unit, onConfirm: (String?, String?) -> U
     )
 }
 @Composable
-internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, current: Boolean, showShareReport: Boolean = true, onClick: () -> Unit) {
+internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, current: Boolean,
+    showShareReport: Boolean = true, formatTime: (String) -> String = ::time, onClick: () -> Unit) {
     DeliveryStatusStampFrame("Route", stop.status,
         hasMessageButton = stop.order?.phoneNumber != null, showCurrentDelivery = current) { stamp ->
     SGDeliveryCard(
@@ -1076,9 +1079,9 @@ internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, cur
                         size = 82.dp)
                 }
             }
-            Text("Planned arrival: ${time(stop.arrival)} • Departure: ${time(stop.leave)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            stop.etaArrival?.let { Text("Updated ETA: ${time(it)} • Finish: ${time(stop.etaLeave ?: stop.leave)}", style = MaterialTheme.typography.bodyMedium) }
-            stop.completedAt?.let { Text("Actual / Delivered at: ${time(it)}", style = MaterialTheme.typography.bodyMedium) }
+            Text("Planned arrival: ${formatTime(stop.arrival)} • Departure: ${formatTime(stop.leave)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            stop.etaArrival?.let { Text("Updated ETA: ${formatTime(it)} • Finish: ${formatTime(stop.etaLeave ?: stop.leave)}", style = MaterialTheme.typography.bodyMedium) }
+            stop.completedAt?.let { Text("Actual / Delivered at: ${formatTime(it)}", style = MaterialTheme.typography.bodyMedium) }
             holdDetails(stop)?.let { Text("On hold: $it", style = MaterialTheme.typography.bodyMedium) }
             Text("Distance from previous stop: ${km(stop.leg.km)}")
             if (showShareReport) OrderShareButton(stop,index,!vm.busy)

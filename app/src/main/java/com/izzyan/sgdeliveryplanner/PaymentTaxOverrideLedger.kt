@@ -24,30 +24,36 @@ class PaymentTaxOverrideLedger(context: Context) {
     }
 
     /** Commit before changing observable UI state so a failed write never appears saved. */
-    fun save(date: LocalDate, amount: String): Boolean {
-        val value = normalizedCurrency(amount) ?: return false
+    fun save(date: LocalDate, amount: String): Boolean = synchronized(UserDataWriteLock) {
+        val value = normalizedCurrency(amount) ?: return@synchronized false
         val updated = read() + (date.toString() to value)
         require(validTaxOverrides(updated)) { "Invalid Tax override." }
-        return prefs.edit().putString(key, gson.toJson(updated)).commit()
+        prefs.edit().putString(key, gson.toJson(updated)).commit()
     }
 
     /** Remove the override entirely: future report changes become the source again. */
-    fun resetToReport(date: LocalDate): Boolean {
+    fun resetToReport(date: LocalDate): Boolean = synchronized(UserDataWriteLock) {
         val updated = read() - date.toString()
-        return prefs.edit().putString(key, gson.toJson(updated)).commit()
+        prefs.edit().putString(key, gson.toJson(updated)).commit()
     }
 
-    /** Existing phone values win conflicts during restore; re-importing is idempotent. */
-    fun mergeRestored(imported: Map<String, String>): Int {
+    internal fun previewRestore(imported: Map<String, String>): Pair<Map<String, String>, Int> {
         require(validTaxOverrides(imported)) { "Invalid backed-up Tax overrides." }
         val existing = read()
         val added = imported.filterKeys { it !in existing }
-        if (added.isEmpty()) return 0
         val updated = existing + added
+        require(validTaxOverrides(updated)) { "Too many Tax overrides to restore." }
+        return updated to added.size
+    }
+
+    /** Existing phone values win conflicts during restore; re-importing is idempotent. */
+    fun mergeRestored(imported: Map<String, String>): Int = synchronized(UserDataWriteLock) {
+        val (updated, added) = previewRestore(imported)
+        if (added == 0) return@synchronized 0
         check(prefs.edit().putString(key, gson.toJson(updated)).commit()) {
             "Tax overrides could not be saved. Retry restore."
         }
-        return added.size
+        added
     }
 }
 

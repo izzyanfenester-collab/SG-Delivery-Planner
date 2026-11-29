@@ -22,26 +22,35 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The same unchanged PNG artwork is used on live cards and shared report images. */
 internal object DeliveryStatusStampArtwork {
-    private val cache = mutableMapOf<String, Bitmap>()
-    @Synchronized
-    fun bitmap(context: Context, status: String): Bitmap? {
-        val name = when (normalizedStatus(status.uppercase(Locale.ENGLISH).replace(' ', '_'))) {
+    private val cache = ConcurrentHashMap<String, Bitmap>()
+    private val decodeLock = Any()
+    private fun assetName(status: String): String? =
+        when (normalizedStatus(status.uppercase(Locale.ENGLISH).replace(' ', '_'))) {
             "DELIVERED" -> "delivered"
             "ON_HOLD" -> "on_hold"
             "PENDING" -> "pending"
-            else -> return null
+            else -> null
         }
+    fun cached(status: String): Bitmap? = assetName(status)?.let(cache::get)
+    fun supports(status: String): Boolean = assetName(status) != null
+
+    /** Blocking decoder for background callers, including report generation. */
+    fun bitmap(context: Context, status: String): Bitmap? {
+        val name = assetName(status) ?: return null
         cache[name]?.let { return it }
-        val decoded = runCatching {
-            context.assets.open("status_stamps/$name.png").use { BitmapFactory.decodeStream(it) }
-        }.getOrNull() ?: return null
-        cache[name] = decoded
-        return decoded
+        return synchronized(decodeLock) {
+            cache[name] ?: runCatching {
+                context.assets.open("status_stamps/$name.png").use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()?.also { cache[name] = it }
+        }
     }
     fun drawFit(canvas: Canvas, bitmap: Bitmap, frame: RectF) {
         val scale = min(frame.width() / bitmap.width, frame.height() / bitmap.height)
@@ -52,6 +61,18 @@ internal object DeliveryStatusStampArtwork {
         canvas.drawBitmap(bitmap, null, RectF(left, top, left + w, top + h),
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     }
+}
+
+private val LocalStampArtworkReady = staticCompositionLocalOf { false }
+
+@Composable
+private fun rememberStatusStamp(context: Context, status: String): Bitmap? = key(context, status) {
+    val bitmap by produceState(DeliveryStatusStampArtwork.cached(status)) {
+        if (value == null && DeliveryStatusStampArtwork.supports(status)) {
+            value = withContext(Dispatchers.IO) { DeliveryStatusStampArtwork.bitmap(context, status) }
+        }
+    }
+    bitmap
 }
 
 internal class DeliveryStatusStampLayout {
@@ -67,8 +88,7 @@ internal class DeliveryStatusStampLayout {
 @Composable
 internal fun DeliveryStatusOriginalFootprint(layout: DeliveryStatusStampLayout, status: String,
     original: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val replace = remember(context, status) { DeliveryStatusStampArtwork.bitmap(context, status) != null }
+    val replace = LocalStampArtworkReady.current && DeliveryStatusStampArtwork.supports(status)
     Box(layout.anchor("slot").testTag("original-status-slot")) {
         Box(if (replace) Modifier.alpha(0f) else Modifier) { original() }
     }
@@ -82,7 +102,7 @@ internal fun DeliveryStatusStampFrame(page: String, status: String,
     content: @Composable (DeliveryStatusStampLayout) -> Unit) {
     val layout = remember { DeliveryStatusStampLayout() }
     val context = LocalContext.current
-    val bitmap = remember(context, status) { DeliveryStatusStampArtwork.bitmap(context, status) }
+    val bitmap = rememberStatusStamp(context.applicationContext, status)
     val image = remember(bitmap) { bitmap?.asImageBitmap() }
     Box(layout.anchor("root").testTag("delivery-status-card").drawWithContent {
         drawContent()
@@ -115,14 +135,21 @@ internal fun DeliveryStatusStampFrame(page: String, status: String,
             maxWidth = min(maxWidth, right - inkRight - 3.dp.toPx())
         }
         maxWidth = min(maxWidth, (header.bottom - root.top - top) * (90f / 75f))
-        if (maxWidth <= 0f) return@drawWithContent
-        val frameWidth = maxWidth
-        val frameHeight = frameWidth * (75f / 90f)
+        // At large font scales the preferred gap can vanish. The original badge's
+        // reserved footprint remains safe and must still display the status.
+        val useOriginalSlot = maxWidth < 1.dp.toPx()
+        val frameWidth = if (useOriginalSlot) original.width else maxWidth
+        val frameHeight = if (useOriginalSlot) original.height else frameWidth * (75f / 90f)
+        if (frameWidth <= 0f || frameHeight <= 0f) return@drawWithContent
         val width = min(frameWidth, frameHeight * ratio)
         val height = width / ratio
-        val left = right - frameWidth + (frameWidth - width) / 2f
-        val imageTop = top + (frameHeight - height) / 2f
+        val frameLeft = if (useOriginalSlot) original.left - root.left else right - frameWidth
+        val frameTop = if (useOriginalSlot) original.top - root.top else top
+        val left = frameLeft + (frameWidth - width) / 2f
+        val imageTop = frameTop + (frameHeight - height) / 2f
         drawImage(image, dstOffset = IntOffset(left.roundToInt(), imageTop.roundToInt()),
             dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)))
-    }) { content(layout) }
+    }) {
+        CompositionLocalProvider(LocalStampArtworkReady provides (bitmap != null)) { content(layout) }
+    }
 }

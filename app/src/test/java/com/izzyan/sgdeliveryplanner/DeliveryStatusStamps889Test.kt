@@ -44,6 +44,7 @@ class DeliveryStatusStamps889Test {
     private var page by mutableStateOf("Route")
     private var screenWidth by mutableIntStateOf(400)
     private var current by mutableStateOf(false)
+    private var fontScale by mutableFloatStateOf(1f)
     private var stop by mutableStateOf(sample("DELIVERED", "COD", false))
     private fun sample(status: String, payment: String?, long: Boolean): Stop {
         val order = CustomerOrder(orderId="sample-order-888", postalCode="520395",
@@ -64,11 +65,12 @@ class DeliveryStatusStamps889Test {
         val app=ApplicationProvider.getApplicationContext<Application>()
         val vm=PlannerViewModel(app,object: ExchangeRateProvider { override suspend fun finalSgdMyrRate()="3.60" })
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(2f,1f), LocalContentColor provides Color.White) {
+            CompositionLocalProvider(LocalDensity provides Density(2f,fontScale), LocalContentColor provides Color.White) {
                 IzzDeliveryTheme(true) {
                     MarinaBayBackdrop(Modifier.fillMaxSize()) {
                         Box(Modifier.width(screenWidth.dp).padding(16.dp)) {
-                            if(page=="Route") StopCard(vm,plan(stop),stop,0,current=current,onClick={})
+                            if(page=="Route") StopCard(vm,plan(stop),stop,0,current=current,
+                                formatTime={time(it,java.time.LocalDate.of(2026,11,28))},onClick={})
                             else V6DeliveryCard(stop,0,{})
                         }
                     }
@@ -77,6 +79,10 @@ class DeliveryStatusStamps889Test {
         }
     }
     private fun capture(): Bitmap {
+        compose.waitForIdle() // Compose the new status and start its asynchronous load first.
+        if (DeliveryStatusStampArtwork.supports(stop.status)) {
+            compose.waitUntil(timeoutMillis=10000) { DeliveryStatusStampArtwork.cached(stop.status) != null }
+        }
         compose.waitForIdle()
         val bounds=compose.onNodeWithTag("delivery-status-card",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
         var result: Bitmap?=null
@@ -146,6 +152,17 @@ class DeliveryStatusStamps889Test {
         }
         assertTrue("Delivered artwork is missing",right>left && bottom>top)
         return Rect(left.toFloat(),top.toFloat(),right.toFloat(),bottom.toFloat())
+    }
+    @Test fun enlargedFontsNeverHideTheOnlyStatusIndicator() {
+        mount()
+        for(p in listOf("Route","History")) {
+            compose.runOnIdle {page=p;screenWidth=320;current=true;fontScale=2f}
+            val bitmap=capture()
+            save(bitmap,"Large-Font-$p-320")
+            val art=greenBounds(bitmap)
+            assertTrue(art.left>=0f && art.top>=0f && art.right<=bitmap.width && art.bottom<=bitmap.height)
+            bitmap.recycle()
+        }
     }
     @Test fun currentDeliveryAndInPlacePaymentChangesKeepStampsClearOfText() {
         mount()
