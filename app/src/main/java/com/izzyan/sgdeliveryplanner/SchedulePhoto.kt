@@ -20,15 +20,19 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
-/** Five visible columns; only the imported customer name is included (never phone, address or price). */
+/** Seven visible columns; only the imported customer name and payment mode are included. */
 internal data class SchedulePhotoRow(
     val stop: String,
     val postalCode: String,
     val customerName: String,
+    val paymentMode: String,
     val area: String,
-    val deliveryPeriod: String
+    val deliveryStart: String,
+    val deliveryEnd: String
 ) {
-    fun cells(): List<String> = listOf(stop, postalCode, customerName, area, deliveryPeriod)
+    fun cells(): List<String> = listOf(
+        stop, postalCode, customerName, paymentMode, area, deliveryStart, deliveryEnd
+    )
 }
 
 private val photoTimeFormat: DateTimeFormatter =
@@ -44,14 +48,17 @@ private fun photoTime(value: String): String =
  */
 internal fun schedulePhotoRows(plan: Plan): List<SchedulePhotoRow> =
     plan.stops.mapIndexed { index, stop ->
+        val paymentMode = stop.order?.paymentStatus
+            ?.trim()?.uppercase(Locale.ENGLISH)
+            ?.takeIf { it == "COD" || it == "PAYNOW" } ?: "-"
         SchedulePhotoRow((index + 1).toString(), stop.place.postal,
             stop.order?.customerName?.trim()?.takeIf { it.isNotEmpty() } ?: "—",
-            stop.place.area, "${photoTime(stop.arrival)} – ${photoTime(stop.leave)}")
+            paymentMode, stop.place.area, photoTime(stop.arrival), photoTime(stop.leave))
     }
 
 private const val PHOTO_WIDTH = 1440
-// Stop | Postal Code | Customer Name | Area | Delivery Period, totals 1392 + 48px side margins.
-private val photoWidths = intArrayOf(112, 204, 344, 392, 340)
+// Stop | Postal Code | Customer Name | Payment Mode | Area | Delivery Start | Delivery End.
+private val photoWidths = intArrayOf(90, 190, 270, 170, 300, 181, 191)
 private const val PHOTO_MARGIN = 24f
 private const val PHOTO_PADDING = 11f
 
@@ -75,7 +82,9 @@ private fun photoLayout(text: String, width: Int, header: Boolean): StaticLayout
  * Only a temporary private cache file is created; route history and proofs are never touched.
  */
 internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
-    val entries = listOf(SchedulePhotoRow("Stop", "Postal Code", "Customer Name", "Area", "Delivery Period")) +
+    val entries = listOf(SchedulePhotoRow(
+        "Stop", "Postal Code", "Customer Name", "Payment Mode", "Area", "Delivery Start", "Delivery End"
+    )) +
         schedulePhotoRows(plan)
     val lines = entries.mapIndexed { index, entry ->
         val layouts = entry.cells().mapIndexed { col, cell ->
