@@ -125,7 +125,24 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
     var report by remember(plan.id,stopIndex) { mutableStateOf<File?>(null) }
     var bitmap by remember(plan.id,stopIndex) { mutableStateOf<Bitmap?>(null) }
     var error by remember(plan.id,stopIndex) { mutableStateOf(false) }
-    var shareFallback by remember(plan.id,stopIndex) { mutableStateOf<WhatsAppImageShareFallbackRequest?>(null) }\n    var currentPlan by remember(plan.id,stopIndex) { mutableStateOf(plan) }\n    var editing by remember(plan.id,stopIndex) { mutableStateOf(false) }\n    var saving by remember { mutableStateOf(false) }\n    val scope = rememberCoroutineScope()\n    var date by remember(plan.id) { mutableStateOf(plan.summaryDateOverride ?: plan.deliveryDate.toString()) }\n    var start by remember(plan.id) { mutableStateOf((plan.summaryStartOverride ?: plan.start).take(16)) }\n    var finish by remember(plan.id) { mutableStateOf((plan.summaryFinishOverride ?: deliverySummary(plan).finish).take(16)) }\n    var total by remember(plan.id) { mutableStateOf((plan.summaryTotalParcelOverride ?: plan.stops.size).toString()) }\n    var delivered by remember(plan.id) { mutableStateOf((plan.summaryDeliveredOverride ?: deliverySummary(plan).delivered).toString()) }\n    var hold by remember(plan.id) { mutableStateOf((plan.summaryOnHoldOverride ?: deliverySummary(plan).onHold).toString()) }\n    var skipped by remember(plan.id) { mutableStateOf((plan.summarySkippedOverride ?: deliverySummary(plan).skipped).toString()) }\n    var pending by remember(plan.id) { mutableStateOf((plan.summaryPendingOverride ?: deliverySummary(plan).pending).toString()) }\n    var km by remember(plan.id) { mutableStateOf((plan.summaryTotalKmOverride ?: plan.totalKm).toString()) }\n    var cash by remember(plan.id) { mutableStateOf(plan.cashOnHand) }\n    var tax by remember(plan.id) { mutableStateOf(plan.tax) }\n    var rate by remember(plan.id) { mutableStateOf(plan.exchangeRate) }\n    var remark by remember(plan.id) { mutableStateOf(plan.remark) }
+    var shareFallback by remember(plan.id,stopIndex) { mutableStateOf<WhatsAppImageShareFallbackRequest?>(null) }
+    var currentPlan by remember(plan.id,stopIndex) { mutableStateOf(plan) }
+    var editing by remember(plan.id,stopIndex) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var date by remember(plan.id) { mutableStateOf(plan.summaryDateOverride ?: plan.deliveryDate.toString()) }
+    var start by remember(plan.id) { mutableStateOf((plan.summaryStartOverride ?: plan.start).take(16)) }
+    var finish by remember(plan.id) { mutableStateOf((plan.summaryFinishOverride ?: deliverySummary(plan).finish).take(16)) }
+    var total by remember(plan.id) { mutableStateOf((plan.summaryTotalParcelOverride ?: plan.stops.size).toString()) }
+    var delivered by remember(plan.id) { mutableStateOf((plan.summaryDeliveredOverride ?: deliverySummary(plan).delivered).toString()) }
+    var hold by remember(plan.id) { mutableStateOf((plan.summaryOnHoldOverride ?: deliverySummary(plan).onHold).toString()) }
+    var skipped by remember(plan.id) { mutableStateOf((plan.summarySkippedOverride ?: deliverySummary(plan).skipped).toString()) }
+    var pending by remember(plan.id) { mutableStateOf((plan.summaryPendingOverride ?: deliverySummary(plan).pending).toString()) }
+    var km by remember(plan.id) { mutableStateOf((plan.summaryTotalKmOverride ?: plan.totalKm).toString()) }
+    var cash by remember(plan.id) { mutableStateOf(plan.cashOnHand) }
+    var tax by remember(plan.id) { mutableStateOf(plan.tax) }
+    var rate by remember(plan.id) { mutableStateOf(plan.exchangeRate) }
+    var remark by remember(plan.id) { mutableStateOf(plan.remark) }
     LaunchedEffect(currentPlan,stopIndex) {
         try {
             val result=withContext(Dispatchers.IO) {
@@ -173,7 +190,23 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
             }
         }
     }
-    if(editing && stopIndex==null) AlertDialog(\n        onDismissRequest={editing=false}, title={Text("Edit Delivery Report Summary")},\n        text={ Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {\n            @Composable fun field(label:String,value:String,onChange:(String)->Unit){ OutlinedTextField(value,onChange,label={Text(label)},singleLine=true,modifier=Modifier.fillMaxWidth()) }\n            field("Date (YYYY-MM-DD)",date){date=it}; field("Start (YYYY-MM-DDTHH:MM)",start){start=it}; field("Finish (YYYY-MM-DDTHH:MM)",finish){finish=it}\n            field("Total Parcel",total){total=it}; field("Delivered",delivered){delivered=it}; field("On Hold",hold){hold=it}; field("Skipped",skipped){skipped=it}; field("Pending",pending){pending=it}; field("Total KM",km){km=it}; field("Cash on Hand (SGD)",cash){cash=it}; field("Tax (SGD)",tax){tax=it}; field("Rate",rate){rate=it}; field("Remark",remark){remark=it}\n        } },\n        confirmButton={Button(enabled=!saving,onClick={\n            val counts=listOf(total,delivered,hold,skipped,pending).map { it.toIntOrNull() }\n            val valid=runCatching { java.time.LocalDate.parse(date); java.time.LocalDateTime.parse(start); java.time.LocalDateTime.parse(finish) }.isSuccess && counts.all { it!=null && it>=0 } && counts.all { it!=null } && counts.drop(1).sumOf { it!! }==counts[0] && km.toDoubleOrNull()?.let { it>=0 && it.isFinite() }==true && normalizedCurrency(cash)!=null && normalizedCurrency(tax)!=null && normalizedExchangeRate(rate)!=null\n            if(!valid){android.widget.Toast.makeText(context,"Check date, time, parcel totals and numeric values.",android.widget.Toast.LENGTH_LONG).show()} else {\n                val updated=currentPlan.copy(summaryDateOverride=date,summaryStartOverride=start,summaryFinishOverride=finish,summaryTotalParcelOverride=counts[0],summaryDeliveredOverride=counts[1],summaryOnHoldOverride=counts[2],summarySkippedOverride=counts[3],summaryPendingOverride=counts[4],summaryTotalKmOverride=km.toDouble(),cashOnHand=normalizedCurrency(cash)!!,tax=normalizedCurrency(tax)!!,exchangeRate=normalizedExchangeRate(rate)!!,remark=remark.trim().take(1000),summarySavedAt=java.time.LocalDateTime.now().toString())\n                saving=true; scope.launch { val ok=runCatching { onSaveSummary(updated) }.getOrDefault(false); saving=false; if(ok){currentPlan=updated;editing=false}else android.widget.Toast.makeText(context,"Could not save changes. Please try again.",android.widget.Toast.LENGTH_LONG).show() }\n            }\n        }){Text(if(saving)"Saving…" else "Save Changes")}}, dismissButton={TextButton(onClick={editing=false}){Text("Cancel")}}\n    )\n    shareFallback?.let { request ->
+    if(editing && stopIndex==null) AlertDialog(
+        onDismissRequest={editing=false}, title={Text("Edit Delivery Report Summary")},
+        text={ Column(Modifier.heightIn(max=520.dp).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            @Composable fun field(label:String,value:String,onChange:(String)->Unit){ OutlinedTextField(value,onChange,label={Text(label)},singleLine=true,modifier=Modifier.fillMaxWidth()) }
+            field("Date (YYYY-MM-DD)",date){date=it}; field("Start (YYYY-MM-DDTHH:MM)",start){start=it}; field("Finish (YYYY-MM-DDTHH:MM)",finish){finish=it}
+            field("Total Parcel",total){total=it}; field("Delivered",delivered){delivered=it}; field("On Hold",hold){hold=it}; field("Skipped",skipped){skipped=it}; field("Pending",pending){pending=it}; field("Total KM",km){km=it}; field("Cash on Hand (SGD)",cash){cash=it}; field("Tax (SGD)",tax){tax=it}; field("Rate",rate){rate=it}; field("Remark",remark){remark=it}
+        } },
+        confirmButton={Button(enabled=!saving,onClick={
+            val counts=listOf(total,delivered,hold,skipped,pending).map { it.toIntOrNull() }
+            val valid=runCatching { java.time.LocalDate.parse(date); java.time.LocalDateTime.parse(start); java.time.LocalDateTime.parse(finish) }.isSuccess && counts.all { it!=null && it>=0 } && counts.all { it!=null } && counts.drop(1).sumOf { it!! }==counts[0] && km.toDoubleOrNull()?.let { it>=0 && it.isFinite() }==true && normalizedCurrency(cash)!=null && normalizedCurrency(tax)!=null && normalizedExchangeRate(rate)!=null
+            if(!valid){android.widget.Toast.makeText(context,"Check date, time, parcel totals and numeric values.",android.widget.Toast.LENGTH_LONG).show()} else {
+                val updated=currentPlan.copy(summaryDateOverride=date,summaryStartOverride=start,summaryFinishOverride=finish,summaryTotalParcelOverride=counts[0],summaryDeliveredOverride=counts[1],summaryOnHoldOverride=counts[2],summarySkippedOverride=counts[3],summaryPendingOverride=counts[4],summaryTotalKmOverride=km.toDouble(),cashOnHand=normalizedCurrency(cash)!!,tax=normalizedCurrency(tax)!!,exchangeRate=normalizedExchangeRate(rate)!!,remark=remark.trim().take(1000),summarySavedAt=java.time.LocalDateTime.now().toString())
+                saving=true; scope.launch { val ok=runCatching { onSaveSummary(updated) }.getOrDefault(false); saving=false; if(ok){currentPlan=updated;editing=false}else android.widget.Toast.makeText(context,"Could not save changes. Please try again.",android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }){Text(if(saving)"Saving…" else "Save Changes")}}, dismissButton={TextButton(onClick={editing=false}){Text("Cancel")}}
+    )
+    shareFallback?.let { request ->
         WhatsAppImageShareFallbackDialog(request) { shareFallback=null }
     }
 }
