@@ -74,7 +74,8 @@ class SchedulePhotoTest {
             leave = "2026-10-19T00:05:00"
         )
         val rows = schedulePhotoRows(original.copy(stops = listOf(adjustedStop)))
-        assertEquals("11:57 PM – 12:05 AM", rows.single().deliveryPeriod)
+        assertEquals("11:57 PM", rows.single().deliveryStart)
+        assertEquals("12:05 AM", rows.single().deliveryEnd)
         assertEquals(7, rows.single().cells().size)
         // The shared image changes presentation only; the stored stop is unchanged.
         assertEquals("2026-10-18T23:57:00", adjustedStop.arrival)
