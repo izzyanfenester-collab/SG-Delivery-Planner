@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
@@ -66,7 +67,7 @@ fun BackupRestoreActions(vm:PlannerViewModel) {
 
 /** Route history is displayed as a read-only snapshot; the active route stays untouched. */
 @Composable
-fun HistoryViewOnly(plan: Plan, onClose: () -> Unit, onSaveSummary: suspend (Plan) -> Boolean = { false }) {
+fun HistoryViewOnly(plan: Plan, onSaveSummary: suspend (Plan) -> Boolean = { false }, onClose: () -> Unit) {
     var reportIndex by remember(plan.id) { mutableStateOf<Int?>(null) }
     var summaryReport by remember(plan.id) { mutableStateOf(false) }
     HistoryViewV6(
