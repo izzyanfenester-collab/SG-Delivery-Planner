@@ -583,7 +583,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         }
     }
 
-    fun saveSummary(cash: String, tax: String, rate: String = route?.exchangeRate ?: latestExchangeRate, remark: String = route?.remark.orEmpty()) {
+    suspend fun saveHistoricalSummary(updated: Plan): Boolean {\n        return try {\n            val existing = repo.dao.route(updated.id) ?: return false\n            val decoded = repo.decode(existing)\n            if (decoded.id != updated.id || decoded.stops.size != updated.stops.size) return false\n            repo.save(updated)\n            true\n        } catch (_: Exception) { false }\n    }\n\n    fun saveSummary(cash: String, tax: String, rate: String = route?.exchangeRate ?: latestExchangeRate, remark: String = route?.remark.orEmpty()) {
         if (busy) return
         val planned = route ?: return
         val normalizedCash = normalizedCurrency(cash)
