@@ -1334,7 +1334,7 @@ fun History(vm: PlannerViewModel) {
     var opened by remember { mutableStateOf<SavedRoute?>(null) }
     opened?.let { record ->
         runCatching { vm.repo.decode(record) }.getOrNull()?.let { savedPlan ->
-            HistoryViewOnly(savedPlan) { opened = null }
+            HistoryViewOnly(savedPlan, onClose = { opened = null }, onSaveSummary = { updated -> vm.saveHistoricalSummary(updated) })
         }
     }
     fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
