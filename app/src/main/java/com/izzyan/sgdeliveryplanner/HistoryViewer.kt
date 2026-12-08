@@ -163,8 +163,12 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
                 bitmap?.let{Image(it.asImageBitmap(),"Historical report",Modifier.fillMaxWidth(),contentScale=ContentScale.FillWidth)}
                     ?: Text(if(error)"Could not generate old report." else "Preparing history report…",color=Color.White)
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick=onClose,modifier=Modifier.weight(1f)){Text("Close")}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick=onClose,modifier=Modifier.weight(0.8f)){Text("Close")}
+                if (stopIndex == null) {
+                    OutlinedButton(onClick={ editing = true }, enabled=!saving,
+                        modifier=Modifier.weight(1.1f)){Text("Edit Summary")}
+                }
                 Button(onClick={
                     report?.let { file ->
                         try {
