@@ -133,6 +133,7 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var cash by remember(plan.id) { mutableStateOf(plan.cashOnHand) }
+    var taxRm by remember(plan.id) { mutableStateOf(effectiveReportTaxRm(plan)) }
     var remark by remember(plan.id) { mutableStateOf(plan.remark) }
     LaunchedEffect(currentPlan,stopIndex) {
         report=null; bitmap=null; error=false
@@ -157,7 +158,7 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick=onClose,modifier=Modifier.weight(0.8f)){Text("Close")}
                 if (stopIndex == null) {
-                    OutlinedButton(onClick={ cash=currentPlan.cashOnHand; remark=currentPlan.remark; editing = true }, enabled=!saving,
+                    OutlinedButton(onClick={ cash=currentPlan.cashOnHand; taxRm=effectiveReportTaxRm(currentPlan); remark=currentPlan.remark; editing = true }, enabled=!saving,
                         modifier=Modifier.weight(1.1f)){Text("Edit Summary")}
                 }
                 Button(onClick={
@@ -190,15 +191,17 @@ private fun HistoryReportImageDialog(plan:Plan,stopIndex:Int?,onSaveSummary: sus
         onDismissRequest={if(!saving) editing=false}, title={Text("Edit Delivery Report Summary")},
         text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(cash,{cash=it},label={Text("Cash on Hand (SGD)")},singleLine=true,enabled=!saving,modifier=Modifier.fillMaxWidth(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
+            OutlinedTextField(taxRm,{taxRm=it},label={Text("Tax (RM)")},singleLine=true,enabled=!saving,modifier=Modifier.fillMaxWidth(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
             OutlinedTextField(remark,{remark=it.take(1000)},label={Text("Remark")},enabled=!saving,modifier=Modifier.fillMaxWidth())
             Text("All other fields are locked. Success Rate is calculated automatically.")
         } },
         confirmButton={Button(enabled=!saving,onClick={
             val amount=normalizedCurrency(cash)
-            if(amount==null || (amount.toBigDecimalOrNull()?.signum() ?: -1)<0){
-                android.widget.Toast.makeText(context,"Enter a valid non-negative cash amount.",android.widget.Toast.LENGTH_LONG).show()
+            val taxAmount=normalizedCurrency(taxRm)
+            if(taxAmount==null || (taxAmount.toBigDecimalOrNull()?.signum() ?: -1)<0 || amount==null || (amount.toBigDecimalOrNull()?.signum() ?: -1)<0){
+                android.widget.Toast.makeText(context,"Enter valid non-negative cash and tax amounts.",android.widget.Toast.LENGTH_LONG).show()
             } else {
-                val updated=currentPlan.copy(cashOnHand=amount,remark=remark.trim())
+                val updated=currentPlan.copy(cashOnHand=amount, historicalTaxRm=if(taxAmount==effectiveReportTaxRm(currentPlan)) currentPlan.historicalTaxRm else taxAmount, remark=remark.trim())
                 saving=true
                 scope.launch {
                     val ok=onSaveSummary(updated)
