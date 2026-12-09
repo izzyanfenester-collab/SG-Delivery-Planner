@@ -1,0 +1,47 @@
+name: Publish B893 Testing APK
+on:
+  push:
+    branches: ['feature/build-893-history-tax-edit']
+    paths: ['.github/workflows/publish-b893-testing.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feature/build-893-history-tax-edit'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SG-Delivery-Planner-APK
+          run-id: 48232001943
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0'
+      - name: Verify testing package and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: izzyanfenester-collab/SG-Delivery-Planner
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/48232001943 --jq .conclusion)" = success
+          test "$(gh api repos/$GH_REPO/actions/runs/48232001943 --jq .head_sha)" = 99eae0611df2c7d61811fef395e1cfd03c834ba2
+          mapfile -t apks < <(find candidate -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          cp "${apks[0]}" SG-Delivery-B893-Testing.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/aapt" dump badging SG-Delivery-B893-Testing.apk > badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='102' versionName='1.4.82-b893-testing'" badging.txt
+          "$bt/apksigner" verify SG-Delivery-B893-Testing.apk
+          sha256sum SG-Delivery-B893-Testing.apk > SG-Delivery-B893-Testing.apk.sha256
+          tag=v1.4.82-b893-testing
+          latest=$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)
+          gh release create "$tag" SG-Delivery-B893-Testing.apk SG-Delivery-B893-Testing.apk.sha256 --target 99eae0611df2c7d61811fef395e1cfd03c834ba2 --prerelease --latest=false --title 'SG Delivery B893 TESTING' --notes 'Testing only. Cash on Hand, Tax (RM) and Remark editable. Not an Official update. Physical device testing pending.'
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = "$latest"
