@@ -54,7 +54,7 @@ private fun summaryReportFields(plan: Plan): List<Pair<String, String>> {
         else "$time (${dateTime.format(reportDateFormat)})"
     }
     return listOf(
-        "Date" to (plan.summaryDateOverride?.let { runCatching { java.time.LocalDate.parse(it).format(reportDateFormat) }.getOrNull() } ?: plan.deliveryDate.format(reportDateFormat)),
+        "Date" to plan.deliveryDate.format(reportDateFormat),
         "Start" to reportTime(summary.start),
         "Finish" to reportTime(summary.finish),
         "Total Parcel" to summary.totalParcel.toString(),
