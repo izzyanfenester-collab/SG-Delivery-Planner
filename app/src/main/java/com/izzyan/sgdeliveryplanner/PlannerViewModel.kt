@@ -583,6 +583,18 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         }
     }
 
+    suspend fun saveHistoricalSummary(updated: Plan): Boolean {
+        return try {
+            val existing = repo.dao.route(updated.id) ?: return false
+            val decoded = repo.decode(existing)
+            if (decoded.id != updated.id || decoded.stops.size != updated.stops.size) return false
+            val cash = normalizedCurrency(updated.cashOnHand) ?: return false
+            if ((cash.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
+            repo.save(decoded.copy(cashOnHand = cash, remark = updated.remark.trim().take(1000)))
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+    }
+
     fun saveSummary(cash: String, tax: String, rate: String = route?.exchangeRate ?: latestExchangeRate, remark: String = route?.remark.orEmpty()) {
         if (busy) return
         val planned = route ?: return
