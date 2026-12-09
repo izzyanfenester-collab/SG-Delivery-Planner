@@ -1,0 +1,41 @@
+name: Publish B892 Testing APK
+on:
+  push:
+    branches: ['feature/build-892-editable-history-summary']
+    paths: ['.github/workflows/publish-b892-testing.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feature/build-892-editable-history-summary'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SG-Delivery-Planner-APK
+          run-id: 48223730282
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify testing package and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: izzyanfenester-collab/SG-Delivery-Planner
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/48223730282 --jq .conclusion)" = success
+          test "$(gh api repos/$GH_REPO/actions/runs/48223730282 --jq .head_sha)" = ff57e66bc5bfd271174e9eba86ceb0146c0254cb
+          mapfile -t apks < <(find candidate -type f -name '*.apk')
+          test "${#apks[@]}" = 1
+          cp "${apks[0]}" SG-Delivery-B892-Testing.apk
+          sdkmanager "build-tools;36.0.0"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/aapt" dump badging SG-Delivery-B892-Testing.apk > badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='101' versionName='1.4.81-b892-testing'" badging.txt
+          "$bt/apksigner" verify SG-Delivery-B892-Testing.apk
+          sha256sum SG-Delivery-B892-Testing.apk > SG-Delivery-B892-Testing.apk.sha256
+          tag=v1.4.81-b892-testing
+          latest=$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)
+          gh release create "$tag" SG-Delivery-B892-Testing.apk SG-Delivery-B892-Testing.apk.sha256 --target ff57e66bc5bfd271174e9eba86ceb0146c0254cb --prerelease --latest=false --title 'SG Delivery B892 TESTING' --notes 'Testing only. Cash on Hand and Remark editable. Not an Official update. Physical device testing pending.'
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = "$latest"
