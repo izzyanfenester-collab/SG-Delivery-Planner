@@ -188,7 +188,7 @@ fun savedReportTaxRm(deliveryDate: LocalDate, plans: List<Plan>): String? {
         .filter { it.deliveryDate == deliveryDate && it.summarySavedAt != null }
         .maxByOrNull { it.summarySavedAt.orEmpty() }
         ?: return null
-    return taxMyr(report.tax, report.exchangeRate)
+    return effectiveReportTaxRm(report)
 }
 
 /** A manual tax entry overrides the report only on the selected date. Null restores auto-source. */
