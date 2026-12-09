@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;36.0.0'
       - name: Verify testing package and publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,7 +36,6 @@ jobs:
           mapfile -t apks < <(find candidate -type f -name '*.apk')
           test "${#apks[@]}" = 1
           cp "${apks[0]}" SG-Delivery-B892-Testing.apk
-          sdkmanager "build-tools;36.0.0"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/aapt" dump badging SG-Delivery-B892-Testing.apk > badging.txt
           grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='101' versionName='1.4.81-b892-testing'" badging.txt
