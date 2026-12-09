@@ -590,7 +590,9 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             if (decoded.id != updated.id || decoded.stops.size != updated.stops.size) return false
             val cash = normalizedCurrency(updated.cashOnHand) ?: return false
             if ((cash.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
-            repo.save(decoded.copy(cashOnHand = cash, remark = updated.remark.trim().take(1000)))
+            val taxRm = updated.historicalTaxRm?.let { normalizedCurrency(it) ?: return false }
+            if (taxRm != null && (taxRm.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
+            repo.save(decoded.copy(cashOnHand = cash, historicalTaxRm = taxRm, remark = updated.remark.trim().take(1000)))
             true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
     }
@@ -609,7 +611,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         reportPreview = null
         viewModelScope.launch {
             try {
-                val updated = planned.copy(cashOnHand = normalizedCash, tax = normalizedTax,
+                val updated = planned.copy(cashOnHand = normalizedCash, tax = normalizedTax, historicalTaxRm = null,
                     exchangeRate = normalizedRate, remark = remark.trim().take(1000),
                     summarySavedAt = LocalDateTime.now().toString())
                 repo.save(updated)
