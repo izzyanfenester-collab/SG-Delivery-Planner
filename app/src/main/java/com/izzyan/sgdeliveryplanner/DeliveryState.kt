@@ -98,11 +98,11 @@ data class DeliverySummary(
 )
 
 fun deliverySummary(plan: Plan): DeliverySummary {
-    val delivered = plan.summaryDeliveredOverride ?: plan.stops.count { it.status == "DELIVERED" || it.status == "COMPLETED" }
-    val onHold = plan.summaryOnHoldOverride ?: plan.stops.count { it.status == "ON_HOLD" }
-    val skipped = plan.summarySkippedOverride ?: plan.stops.count { it.status == "SKIPPED" }
-    val total = plan.summaryTotalParcelOverride ?: plan.stops.size
-    val finish = plan.summaryFinishOverride ?: plan.reviewedFinishedAt ?: plan.actualCompletion ?: plan.stops.lastOrNull()?.let { it.etaLeave ?: it.leave } ?: plan.start
+    val delivered = plan.stops.count { it.status == "DELIVERED" || it.status == "COMPLETED" }
+    val onHold = plan.stops.count { it.status == "ON_HOLD" }
+    val skipped = plan.stops.count { it.status == "SKIPPED" }
+    val total = plan.stops.size
+    val finish = plan.reviewedFinishedAt ?: plan.actualCompletion ?: plan.stops.lastOrNull()?.let { it.etaLeave ?: it.leave } ?: plan.start
     val seconds = runCatching {
         Duration.between(LocalDateTime.parse(plan.start), LocalDateTime.parse(finish)).seconds.toDouble().coerceAtLeast(0.0)
     }.getOrDefault(0.0)
@@ -111,13 +111,13 @@ fun deliverySummary(plan: Plan): DeliverySummary {
         delivered = delivered,
         onHold = onHold,
         skipped = skipped,
-        pending = plan.summaryPendingOverride ?: (total - delivered - onHold - skipped),
+        pending = total - delivered - onHold - skipped,
         successRate = if (total == 0) 0.0 else BigDecimal.valueOf(delivered.toLong())
             .multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total.toLong()), 1, RoundingMode.HALF_UP).toDouble(),
-        start = plan.summaryStartOverride ?: plan.start,
+        start = plan.start,
         finish = finish,
         totalRouteSeconds = seconds,
-        totalKm = plan.summaryTotalKmOverride ?: plan.totalKm,
+        totalKm = plan.totalKm,
         returned = plan.returned
     )
 }
