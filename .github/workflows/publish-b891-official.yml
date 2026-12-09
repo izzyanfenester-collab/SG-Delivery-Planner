@@ -1,0 +1,112 @@
+name: Publish SG Delivery B891 Official
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-b891-official.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sg-delivery-b891-official
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify approved source and promote version
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only a135a2a599733fa836aa21da55f58ce827d0875d HEAD)" = ".github/workflows/publish-b891-official.yml"
+          sed -i 's/versionName = "1.4.80-b891-testing"/versionName = "1.4.80-b891"/' app/build.gradle.kts
+          grep -F 'versionCode = 100; versionName = "1.4.80-b891"' app/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Restore original Official assets
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.79-b890/SG-Delivery-B890-Official.apk -o "$RUNNER_TEMP/B890.apk"
+          echo "d59b2c460a362004e6e53d29ad4ca7c4cc8bd4d16b9144d1b1aa5ad1f653c837  $RUNNER_TEMP/B890.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B890.apk') as z:
+              names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert len(names)==439
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+          PY
+      - name: Test lint and build
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleRelease
+      - name: Sign and verify Official upgrade
+        env:
+          SG_DELIVERY_KEYSTORE_BASE64: ${{ secrets.SG_DELIVERY_KEYSTORE_BASE64 }}
+          SG_DELIVERY_KEYSTORE_PASSWORD: ${{ secrets.SG_DELIVERY_KEYSTORE_PASSWORD }}
+          SG_DELIVERY_KEY_ALIAS: ${{ secrets.SG_DELIVERY_KEY_ALIAS }}
+          SG_DELIVERY_KEY_PASSWORD: ${{ secrets.SG_DELIVERY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$SG_DELIVERY_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/b891.jks"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/b891.jks" --ks-key-alias "$SG_DELIVERY_KEY_ALIAS" --ks-pass env:SG_DELIVERY_KEYSTORE_PASSWORD --key-pass env:SG_DELIVERY_KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out dist/SG-Delivery-B891-Official.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/B890.apk" > "$RUNNER_TEMP/old-cert.txt"
+          "$bt/apksigner" verify --verbose --print-certs dist/SG-Delivery-B891-Official.apk > dist/signing-verification.txt
+          for f in "$RUNNER_TEMP/old-cert.txt" dist/signing-verification.txt; do
+            grep -F 'Signer #1 certificate SHA-256 digest: b70d1c964fb4e59c6bc44aee694e25dd893fa77eb877a4b29646cf33786e3e99' "$f"
+          done
+          "$bt/zipalign" -c -P 16 4 dist/SG-Delivery-B891-Official.apk
+          "$bt/aapt" dump badging dist/SG-Delivery-B891-Official.apk > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner' versionCode='100' versionName='1.4.80-b891'" dist/badging.txt
+          ! grep -q application-debuggable dist/badging.txt
+          python3 - <<'PY'
+          import os, zipfile, re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B890.apk') as old, zipfile.ZipFile('dist/SG-Delivery-B891-Official.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert assets(old)==assets(new)
+              assert all(old.read(n)==new.read(n) for n in assets(old))
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(old)==abis(new)
+              db=Path('app/build/generated/ksp/release/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (old,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          (cd dist && sha256sum SG-Delivery-B891-Official.apk > SG-Delivery-B891-Official.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B891-Official-verification
+          path: |
+            dist/
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+      - name: Publish latest stable release for in-app updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=v1.4.80-b891
+          test "$(gh api repos/izzyanfenester-collab/SG-Delivery-Planner/releases/latest --jq .tag_name)" = v1.4.79-b890
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" dist/SG-Delivery-B891-Official.apk dist/SG-Delivery-B891-Official.apk.sha256 --target "$GITHUB_SHA" --latest --title 'SG Delivery Build 891 Official' --notes 'Adds Payment Mode to Route Share Photo. Official signed upgrade from B890. Unit tests, lint, signing, assets and database identity verified by CI. Physical-device upgrade not tested.'
+          test "$(gh api repos/izzyanfenester-collab/SG-Delivery-Planner/releases/latest --jq .tag_name)" = "$tag"
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/b891.jks" "$RUNNER_TEMP/aligned.apk"
