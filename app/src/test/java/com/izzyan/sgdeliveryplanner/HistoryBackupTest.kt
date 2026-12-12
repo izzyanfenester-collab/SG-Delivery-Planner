@@ -43,6 +43,79 @@ class HistoryBackupTest {
         image.recycle()
         return f
     }
+    @Test fun paymentCapacityFailureDoesNotLeaveRoutesWithDeletedProofs()=runBlocking {
+        val prefs=app.getSharedPreferences("payment_ledger",android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val imported=PaymentRecord("2026-10-26",2,"15.00","30.00","2.00","3.00","35.00")
+        val existing=PaymentRecord("2026-10-27",1,"10.00","10.00","0.00","0.00","10.00")
+        val photo=createProof("delivery_backup_test.jpg",Color.GREEN)
+        val original=plan()
+        val archive=File(app.cacheDir,"restore-capacity-${UUID.randomUUID()}.zip")
+        try {
+            assertTrue(PaymentLedger(app).append(imported))
+            val source=db()
+            source.dao().save(SavedRoute(original.id,PlanJson.encode(original),original.created))
+            HistoryBackup(app,source.dao()).export(Uri.fromFile(archive))
+            photo.delete()
+            val saved=com.google.gson.Gson().toJson(List(10000) {existing})
+            assertTrue(prefs.edit().putString("records",saved).commit())
+            val destination=db()
+            assertTrue(runCatching { HistoryBackup(app,destination.dao()).restore(Uri.fromFile(archive)) }.isFailure)
+            assertNull("A failed restore must not leave an inserted route",destination.dao().route(original.id))
+            assertFalse(photo.exists())
+            assertEquals(saved,prefs.getString("records",null))
+        } finally {archive.delete();photo.delete();prefs.edit().clear().commit()}
+    }
+    @Test fun failureAfterMetadataWritesRollsBackRoutesPreferencesAndNewProofFiles()=runBlocking {
+        val payments=app.getSharedPreferences("payment_ledger",android.content.Context.MODE_PRIVATE)
+        val locations=app.getSharedPreferences("start_end_locations",android.content.Context.MODE_PRIVATE)
+        payments.edit().clear().commit();locations.edit().clear().commit()
+        val imported=PaymentRecord("2026-10-26",2,"15.00","30.00","2.00","3.00","35.00")
+        val existing=PaymentRecord("2026-10-27",1,"10.00","10.00","0.00","0.00","10.00")
+        val ledger=PaymentLedger(app)
+        val tax=PaymentTaxOverrideLedger(app)
+        val settings=StartLocationSettings(app)
+        val photo=createProof("delivery_backup_test.jpg",Color.GREEN)
+        val original=plan()
+        val archive=File(app.cacheDir,"restore-rollback-${UUID.randomUUID()}.zip")
+        try {
+            assertTrue(ledger.append(imported))
+            assertTrue(tax.save(java.time.LocalDate.of(2026,10,26),"2.00"))
+            settings.saveHome(woodlandsStartLocation.copy(address="Imported Home"))
+            val source=db()
+            source.dao().save(SavedRoute(original.id,PlanJson.encode(original),original.created))
+            HistoryBackup(app,source.dao()).export(Uri.fromFile(archive))
+            photo.delete();payments.edit().clear().commit()
+            assertTrue(ledger.append(existing))
+            assertTrue(tax.save(java.time.LocalDate.of(2026,10,27),"7.00"))
+            settings.saveHome(woodlandsStartLocation.copy(address="Existing Home"))
+            locations.edit().putString("unrelated_setting","keep me").commit()
+            val beforePayments=payments.all.toMap()
+            val beforeLocations=locations.all.toMap()
+            val destination=db()
+            val untouched=SavedRoute("untouched","original route","2026-10-01")
+            destination.dao().save(untouched)
+            var metadataWasApplied=false
+            val failingDao=object:PlannerDao by destination.dao() {
+                override fun restoreRoutesWithMetadata(rows:List<SavedRoute>,saveMetadata:()->Unit):List<Long> =
+                    destination.dao().restoreRoutesWithMetadata(rows) {
+                        saveMetadata()
+                        assertTrue(ledger.read().contains(imported))
+                        assertEquals("Imported Home",settings.home()?.address)
+                        metadataWasApplied=true
+                        throw java.io.IOException("Simulated failure after metadata writes")
+                    }
+            }
+            val failure=runCatching { HistoryBackup(app,failingDao).restore(Uri.fromFile(archive)) }.exceptionOrNull()
+            assertTrue(failure is java.io.IOException)
+            assertTrue(metadataWasApplied)
+            assertNull(destination.dao().route(original.id))
+            assertEquals(untouched,destination.dao().route(untouched.id))
+            assertEquals(beforePayments,payments.all)
+            assertEquals(beforeLocations,locations.all)
+            assertFalse(photo.exists())
+        } finally {archive.delete();photo.delete();payments.edit().clear().commit();locations.edit().clear().commit()}
+    }
     @Test fun backupRestoresMultipleIndependentOrdersBothProofPhotosAndNeverOverwritesExistingRoute()=runBlocking {
         val payment=createProof("payment_backup_test.jpg",Color.RED)
         val delivery=createProof("delivery_backup_test.jpg",Color.GREEN)

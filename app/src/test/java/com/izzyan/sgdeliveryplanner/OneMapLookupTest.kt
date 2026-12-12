@@ -398,7 +398,7 @@ private class MemoryPlannerDao : PlannerDao {
     override suspend fun leg(l: CachedLeg) { legs[l.key] = l }
     override suspend fun save(r: SavedRoute) { routes[r.id] = r }
     override suspend fun allHistoryForBackup(): List<SavedRoute> = routes.values.sortedByDescending { it.created }
-    override suspend fun insertRestoredRoutes(rows: List<SavedRoute>): List<Long> =
+    override fun insertRestoredRoutes(rows: List<SavedRoute>): List<Long> =
         rows.mapIndexed { index, row ->
             if(routes.containsKey(row.id)) -1L else {
                 routes[row.id] = row

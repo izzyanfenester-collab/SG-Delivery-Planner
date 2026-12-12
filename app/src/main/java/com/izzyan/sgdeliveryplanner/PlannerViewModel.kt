@@ -535,8 +535,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 // Persist before advancing the visible stop so a failed save does not lose a delivery action.
                 repo.save(updated)
                 route = updated
-                // Announce only after the actual delivery action has been persisted.
-                deliveryVoiceEvent(planned,updated,action)?.let { DeliveryVoiceAnnouncements.play(getApplication(),it) }
+                // Delivery completion and report updates are intentionally silent.
                 if (activeDeliveryPlan(updated) == null) {
                     clearCompletedSelection(updated)
                     screen = "Summary"
@@ -584,6 +583,20 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         }
     }
 
+    suspend fun saveHistoricalSummary(updated: Plan): Boolean {
+        return try {
+            val existing = repo.dao.route(updated.id) ?: return false
+            val decoded = repo.decode(existing)
+            if (decoded.id != updated.id || decoded.stops.size != updated.stops.size) return false
+            val cash = normalizedCurrency(updated.cashOnHand) ?: return false
+            if ((cash.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
+            val taxRm = updated.historicalTaxRm?.let { normalizedCurrency(it) ?: return false }
+            if (taxRm != null && (taxRm.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
+            repo.save(decoded.copy(cashOnHand = cash, historicalTaxRm = taxRm, remark = updated.remark.trim().take(1000)))
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+    }
+
     fun saveSummary(cash: String, tax: String, rate: String = route?.exchangeRate ?: latestExchangeRate, remark: String = route?.remark.orEmpty()) {
         if (busy) return
         val planned = route ?: return
@@ -598,7 +611,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         reportPreview = null
         viewModelScope.launch {
             try {
-                val updated = planned.copy(cashOnHand = normalizedCash, tax = normalizedTax,
+                val updated = planned.copy(cashOnHand = normalizedCash, tax = normalizedTax, historicalTaxRm = null,
                     exchangeRate = normalizedRate, remark = remark.trim().take(1000),
                     summarySavedAt = LocalDateTime.now().toString())
                 repo.save(updated)

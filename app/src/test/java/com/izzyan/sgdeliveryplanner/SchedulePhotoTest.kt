@@ -45,18 +45,17 @@ class SchedulePhotoTest {
         assertEquals("No START or END depot rows in shared photo", 50, rows.size)
         plan.stops.forEachIndexed { index, stop ->
             val cells = rows[index].cells()
-            assertEquals(5, cells.size)
+            assertEquals(7, cells.size)
             assertEquals((index + 1).toString(), cells[0])
             assertEquals(stop.place.postal, cells[1])
             assertEquals("—", cells[2]) // Manual postal has no customer name.
-            assertEquals(stop.place.area, cells[3])
-            assertFalse(cells[4].contains("2026"))
-            assertTrue(cells[4].matches(Regex("""\d{1,2}:\d{2} [AP]M – \d{1,2}:\d{2} [AP]M""")))
+            assertEquals("-", cells[3]) // No payment mode assigned to this manually created stop.
+            assertEquals(stop.place.area, cells[4])
+            assertFalse(cells[5].contains("2026"))
+            assertFalse(cells[6].contains("2026"))
             val formatter = java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
-            val expectedPeriod = listOf(stop.arrival, stop.leave).joinToString(" – ") {
-                LocalDateTime.parse(it).format(formatter)
-            }
-            assertEquals("Delivery period must match this stop's arrival and departure", expectedPeriod, cells[4])
+            assertEquals(LocalDateTime.parse(stop.arrival).format(formatter), cells[5])
+            assertEquals(LocalDateTime.parse(stop.leave).format(formatter), cells[6])
         }
         assertEquals("1", rows.first().stop)
         assertEquals("50", rows.last().stop)
@@ -75,8 +74,9 @@ class SchedulePhotoTest {
             leave = "2026-10-19T00:05:00"
         )
         val rows = schedulePhotoRows(original.copy(stops = listOf(adjustedStop)))
-        assertEquals("11:57 PM – 12:05 AM", rows.single().deliveryPeriod)
-        assertEquals(5, rows.single().cells().size)
+        assertEquals("11:57 PM", rows.single().deliveryStart)
+        assertEquals("12:05 AM", rows.single().deliveryEnd)
+        assertEquals(7, rows.single().cells().size)
         // The shared image changes presentation only; the stored stop is unchanged.
         assertEquals("2026-10-18T23:57:00", adjustedStop.arrival)
         assertEquals("2026-10-19T00:05:00", adjustedStop.leave)
@@ -92,6 +92,7 @@ class SchedulePhotoTest {
         assertEquals(2, rows.size)
         assertEquals("738203", rows[0].postalCode)
         assertEquals("Test Recipient", rows[0].customerName)
+        assertEquals("-", rows[0].paymentMode)
         assertEquals("1", rows[0].stop)
         assertEquals("2", rows[1].stop)
     }
@@ -104,13 +105,14 @@ class SchedulePhotoTest {
             original.stops[0].copy(
                 order = CustomerOrder(postalCode = duplicatePostal, customerName = "Cik Jamaliah Hassan",
                     phoneNumber = "+6591234567", fullAddress = "Private address A",
-                    parcelPrice = java.math.BigDecimal("200.00"), originalMessage = "Private order A")
+                    parcelPrice = java.math.BigDecimal("200.00"), paymentStatus = "COD",
+                    originalMessage = "Private order A")
             ),
             original.stops[1].copy(
                 place = original.stops[0].place,
                 order = CustomerOrder(postalCode = duplicatePostal, customerName = "Nurul Atikah Binti Abidin",
                     phoneNumber = "+6599999999", fullAddress = "Private address B",
-                    originalMessage = "Private order B")
+                    paymentStatus = "PAYNOW", originalMessage = "Private order B")
             ),
             original.stops[2].copy(
                 order = CustomerOrder(postalCode = otherPostal,
@@ -124,8 +126,11 @@ class SchedulePhotoTest {
         assertEquals("3", rows[2].stop)
         assertEquals(duplicatePostal, rows[0].postalCode)
         assertEquals("Cik Jamaliah Hassan", rows[0].customerName)
+        assertEquals("COD", rows[0].paymentMode)
         assertEquals(duplicatePostal, rows[1].postalCode)
         assertEquals("Nurul Atikah Binti Abidin", rows[1].customerName)
+        assertEquals("PAYNOW", rows[1].paymentMode)
+        assertEquals("-", rows[2].paymentMode)
         assertEquals("—", rows[2].customerName)
         assertFalse(rows.any { it.stop == "START" || it.stop == "END" })
         assertFalse(rows.any { it.cells().any { cell ->
@@ -147,6 +152,7 @@ class SchedulePhotoTest {
             else stop
         })
         assertEquals(longName, schedulePhotoRows(modified)[17].customerName)
+        assertEquals(7, schedulePhotoRows(modified)[17].cells().size)
         val baselineHeight = generateSchedulePhoto(context, original).let { normal ->
             try {
                 val image = requireNotNull(BitmapFactory.decodeFile(normal.absolutePath))

@@ -18,7 +18,13 @@ fun taxMyr(tax: String, rate: String): String =
         .multiply(BigDecimal(normalizedExchangeRate(rate) ?: "3.60"))
         .setScale(2, RoundingMode.HALF_UP).toPlainString()
 
-fun formatTax(plan: Plan): String = "${formatCurrency(plan.tax)} (RM ${taxMyr(plan.tax, plan.exchangeRate)})"
+fun effectiveReportTaxRm(plan: Plan): String = plan.historicalTaxRm?.let(::normalizedCurrency) ?: taxMyr(plan.tax, plan.exchangeRate)
+
+fun formatTax(plan: Plan): String {
+    val rm = effectiveReportTaxRm(plan)
+    val sgd = if (plan.historicalTaxRm == null) plan.tax else BigDecimal(rm).divide(BigDecimal(normalizedExchangeRate(plan.exchangeRate) ?: "3.60"), 2, RoundingMode.HALF_UP).toPlainString()
+    return "${formatCurrency(sgd)} (RM $rm)"
+}
 
 interface ExchangeRateProvider {
     /** Returns the final rate including the 0.40 markup; failures leave saved values intact. */
