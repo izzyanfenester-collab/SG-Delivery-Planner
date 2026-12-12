@@ -38,8 +38,11 @@ jobs:
           curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.51-b863/SG-Delivery-B863-Official.apk -o "$RUNNER_TEMP/B863.apk"
           echo "807b80f75d276ae0a953c31c8a537335ea5cd1a288b3d2172a1dedc380e5bf6b  $RUNNER_TEMP/B863.apk" | sha256sum -c -
           python3 - <<'PY'
-          import os, zipfile
+          import os, zipfile, shutil, sqlite3
           from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
           with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B863.apk') as z:
               names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
               assert z.testzip() is None
@@ -49,11 +52,19 @@ jobs:
                   p=Path('app/src/main')/n
                   p.parent.mkdir(parents=True,exist_ok=True)
                   p.write_bytes(z.read(n))
+              assert {str(p.relative_to(Path('app/src/main'))) for p in root.rglob('*') if p.is_file()} == set(names)
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B863 official postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print(f'Restored {len(names)} exact B863 assets; postal database integrity verified.')
           PY
       - name: Test lint and build
         run: |
           chmod +x gradlew
-          python3 scripts/build_postal_seed.py
+          # Keep the exact B863 postal database restored from the verified APK.
+          # Regenerating SQLite here can change its bytes even with identical rows.
           ./gradlew testDebugUnitTest lintDebug assembleRelease
       - name: Sign and verify Official upgrade
         env:
@@ -84,21 +95,28 @@ jobs:
           with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B895.apk') as old, zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B863.apk') as baseline, zipfile.ZipFile('dist/SG-Delivery-B896-Official.apk') as new:
               def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
               assert new.testzip() is None
-              assert assets(baseline)==assets(new)
-              assert all(baseline.read(n)==new.read(n) for n in assets(baseline))
+              missing = sorted(assets(baseline)-assets(new))
+              unexpected = sorted(assets(new)-assets(baseline))
+              changed = sorted(n for n in assets(baseline)&assets(new) if baseline.read(n)!=new.read(n))
+              assert not (missing or unexpected or changed), f'Asset mismatch: missing={missing}, unexpected={unexpected}, changed={changed}'
+              print(f'All {len(assets(baseline))} B863 assets match byte-for-byte.')
               def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
               assert abis(baseline)==abis(new)
               db=Path('app/build/generated/ksp/release/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
               identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
               for z in (old,baseline,new):
-                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex')), f'Room database identity mismatch: {z.filename}'
+              print('Room database identity verified in B863, B895 and B896.')
           PY
           (cd dist && sha256sum SG-Delivery-B896-Official.apk > SG-Delivery-B896-Official.apk.sha256)
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: B896-Official-verification
           path: |
-            dist/
+            dist/signing-verification.txt
+            dist/badging.txt
+            dist/SG-Delivery-B896-Official.apk.sha256
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
       - name: Publish latest stable release for in-app updates
