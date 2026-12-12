@@ -110,38 +110,55 @@ private fun orderHeading(line: String): Boolean {
     val clean=line.trimStart().replace(Regex("^[^\\p{L}\\p{N}]+"), "")
     return Regex("(?i)^ORDER\\b|\\bINVOICE[ \t]*:").containsMatchIn(clean)
 }
+// Fourth template only: numbered headings and trailing totals.
+// Legacy recognition and field boundaries are deliberately unchanged.
+private val numberedOrderHeading = Regex("(?i)^\\s*\\d+\\s*[-–—]\\s*ORDER\\b[^\\r\\n]*")
+private val numberedMetadata = Regex("(?i)^[\\s]*(?:CS|Facebook[ \\t]+(?:Name|Page)|Item[ \\t]+Colou?r[ \\t]*&[ \\t]*Size|Order[ \\t]+Notes|Notes|Remarks)[ \\t]*:[ \\t]*(.*)$")
+private fun numberedLabel(line: String): OrderLabel? =
+    label(line) ?: numberedMetadata.matchEntire(line)?.let { OrderLabel(OrderField.END, it.groupValues[1]) }
+
 fun parseCustomerOrders(raw: String): OrderImport {
     if(raw.isBlank()) return OrderImport(emptyList(),0)
     val blocks=mutableListOf<List<String>>()
     var lines=mutableListOf<String>()
     var seen=mutableSetOf<OrderField>()
+    var numbered=false
     fun flush() {
         if(lines.any {it.isNotBlank()}) blocks.add(lines.toList())
-        lines=mutableListOf();seen=mutableSetOf()
+        lines=mutableListOf();seen=mutableSetOf();numbered=false
     }
     raw.replace("\r\n","\n").replace('\r','\n').lineSequence().forEach { original ->
         val header=chatHeader.matchEntire(original) ?: plainChatHeader.matchEntire(original)
         if(header!=null) flush()
         val line=header?.groupValues?.get(1) ?: original
-        val field=label(line)?.field
+        val newNumbered=numberedOrderHeading.matches(line)
+        if(newNumbered && lines.any { it.isNotBlank() }) flush()
+        val field=(if(numbered) numberedLabel(line) else label(line))?.field
         val primary=field in listOf(OrderField.NAME,OrderField.PRICE,OrderField.ADDRESS)
-        if((orderHeading(line) && seen.isNotEmpty()) ||
-            (primary && (field in seen || (OrderField.ADDRESS in seen && field != OrderField.ADDRESS)))) flush()
+        val boundary=if(numbered) {
+            (orderHeading(line) && seen.isNotEmpty()) || (primary && field in seen)
+        } else {
+            (orderHeading(line) && seen.isNotEmpty()) ||
+                (primary && (field in seen || (OrderField.ADDRESS in seen && field != OrderField.ADDRESS)))
+        }
+        if(!newNumbered && boundary) flush()
+        if(newNumbered) numbered=true
         lines.add(line)
-        field?.let {seen.add(it)}
+        (if(numbered) numberedLabel(line) else label(line))?.field?.let {seen.add(it)}
     }
     flush()
     var failed=0
     val failedOrders=mutableListOf<FailedCustomerOrder>()
     val orders=blocks.mapNotNull { block ->
+        val isNumbered=block.firstOrNull { it.isNotBlank() }?.let { numberedOrderHeading.matches(it) } == true
         val fields=mutableMapOf<OrderField,String>()
         var current: OrderField?=null
         val value=StringBuilder()
         fun save() {current?.let {fields.putIfAbsent(it,value.toString().trim())};value.clear()}
         block.forEach { line ->
-            val found=label(line)
+            val found=if(isNumbered) numberedLabel(line) else label(line)
             if(found!=null) {save();current=found.field;value.append(found.value)}
-            else if(orderHeading(line)) {save();current=null}
+            else if(orderHeading(line) || (isNumbered && numberedOrderHeading.matches(line))) {save();current=null}
             else if(current!=null) {if(value.isNotEmpty()) value.append('\n');value.append(line)}
         }
         save()
@@ -175,7 +192,7 @@ fun parseCustomerOrders(raw: String): OrderImport {
             val phoneField=fields[OrderField.PHONE].orEmpty()
             val phone=Regex("(?i)wa\\.me/\\+?([0-9]+)").find(phoneField)?.groupValues?.get(1)
                 ?: phoneField.lines().firstOrNull {it.isNotBlank()}
-            val total=fields[OrderField.PRICE].orEmpty()
+            val total=fields[OrderField.PRICE].orEmpty().let { if(isNumbered) it.lines().firstOrNull { line -> line.isNotBlank() }.orEmpty() else it }
             val amount=Regex("(?i)^(?:\\$[ \t]*|SGD[ \t]*)?([0-9]+(?:\\.[0-9]{1,2})?)(?![0-9.])").find(total)?.groupValues?.get(1)
             CustomerOrder(postalCode=postal,customerName=fields[OrderField.NAME]?.lines()?.firstOrNull {it.isNotBlank()},
                 phoneNumber=normalizeCustomerPhone(phone),fullAddress=address,
