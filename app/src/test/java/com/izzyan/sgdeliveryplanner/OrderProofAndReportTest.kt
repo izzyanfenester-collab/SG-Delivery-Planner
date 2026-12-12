@@ -146,6 +146,59 @@ class OrderProofAndReportTest {
         assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         assertTrue(file.name.endsWith(".png"))
     }
+    @Test fun importedOrdersUseCompact893ReportAndKeepOriginalDetailsInHistory() {
+        val originalMessage = """
+            10 - ORDER SYNTHETIC BLOUSE:
+            Name: Sample Customer
+            FB: Synthetic Facebook Name
+            CS: Synthetic Agent
+            Address: Blk 123 Sample Road #05-35 Singapore 733894
+            WhatsApp no.:
+            http.//wa.me/+6580000000
+            Item Color & Size:
+            Size 3XL
+            • Sage green - 1
+            Facebook Page: Synthetic Shop
+            Total: ${'$'}90 (PAYNOW)
+        """.trimIndent()
+        val imported = parseCustomerOrders(originalMessage).orders.single()
+        assertEquals(originalMessage, imported.originalMessage)
+        val store = OrderProofStore(app)
+        val payment = store.import(Uri.fromFile(image(Color.RED)), ProofKind.PAYMENT)
+        val delivery = store.import(Uri.fromFile(image(Color.BLUE)), ProofKind.DELIVERY)
+        val order = imported.copy(paymentProofFileId = payment, proofFileId = delivery)
+        val base = plan()
+        val stop = base.stops.first().copy(
+            place = base.stops.first().place.copy(postal = order.postalCode),
+            orderId = order.orderId, order = order,
+            status = "DELIVERED", completedAt = "2026-12-12T22:43:00"
+        )
+        val restored = PlanJson.decode(PlanJson.encode(base.copy(stops = listOf(stop)))).stops.single()
+        assertEquals(originalMessage, restored.order!!.originalMessage)
+        assertEquals(originalMessage, orderMessageDraft(restored.order!!))
+        val legacy = restored.copy(order = restored.order!!.copy(originalMessage = null))
+        val generated = deliveryReportGeneratedTime(restored, LocalDateTime.of(2026,12,13,8,0))
+        val expected = listOf(
+            "Delivery Report", "Stop 1 · 733894", "Customer : Sample Customer",
+            "Phone : +65 8000 0000",
+            "Address : Blk 123 Sample Road #05-35 Singapore 733894",
+            "Parcel Price : ${'$'}90.00",
+            "Report generated: 12 Dec 2026, 10:43 PM (Singapore)"
+        ).joinToString("\n", postfix = "\n")
+        assertEquals(expected, singleDeliveryReportText(restored, 0, generated))
+        assertEquals(expected, singleDeliveryReportText(legacy, 0, generated))
+        val withDetails = BitmapFactory.decodeFile(generateSingleDeliveryReport(app, restored, 0).path)
+        val withoutDetails = BitmapFactory.decodeFile(generateSingleDeliveryReport(app, legacy, 0).path)
+        try {
+            assertTrue("Imported item details must not alter the compact report pixels", withDetails.sameAs(withoutDetails))
+        } finally {
+            withDetails.recycle()
+            withoutDetails.recycle()
+        }
+        val held = restored.copy(status = "ON_HOLD", holdReason = "Synthetic hold", holdNote = "Synthetic note")
+        assertTrue(singleDeliveryReportText(held,0,generated).contains("On hold:"))
+    }
+
     @Test fun reportPngKeepsPaymentLogosAndTheThreeApprovedStatusImages() {
         val base = plan().stops[0]
         fun report(mode: String, status: String): Bitmap {
