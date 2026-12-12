@@ -28,13 +28,45 @@ jobs:
         run: chmod +x gradlew
       - name: Generate account-free Singapore postal index
         run: python3 scripts/build_postal_seed.py
+      - name: Restore verified B863 Official assets for equivalent testing
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.51-b863/SG-Delivery-B863-Official.apk -o "$RUNNER_TEMP/B863.apk"
+          echo "807b80f75d276ae0a953c31c8a537335ea5cd1a288b3d2172a1dedc380e5bf6b  $RUNNER_TEMP/B863.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B863.apk') as z:
+              assert z.testzip() is None
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/'):
+                      assert '..' not in Path(n).parts
+                      p=Path('app/src/main')/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+          PY
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
       - name: Build and lint APK
         run: ./gradlew assembleDebug lintDebug
+      - name: Verify testing identity and original B863 assets
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='105' versionName='1.4.85-b896-testing'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B863.apk') as old, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              assert new.testzip() is None
+              for n in old.namelist():
+                  if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/'):
+                      assert old.read(n)==new.read(n), n
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: SG-Delivery-Planner-APK
+          name: SG-Delivery-B896-B863-Testing-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
