@@ -25,7 +25,7 @@ class WhatsAppPreferences(context: Context) {
 }
 /** Do not synthesize missing order items: older saved routes need the WhatsApp order re-imported. */
 fun orderMessageDraft(order: CustomerOrder): String? =
-    order.originalMessage?.takeIf { it.isNotBlank() }?.trim()
+    order.originalMessage?.let(::whatsappOrderBody)?.takeIf { it.isNotBlank() }
 
 /**
  * Compose the outgoing message using this specific delivery stop, never a postcode lookup.

@@ -401,6 +401,14 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
         }
         Text("Address : ${customerAddress(stop)}")
         Text("Parcel Price : ${orderPrice(order)}")
+        order.originalMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            Text("Payment method : ${orderPayment(order)}")
+            var expanded by remember(order.orderId) { mutableStateOf(false) }
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide order details" else "View order details") }
+            if (expanded) androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(message, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
     if(choosing) AlertDialog(onDismissRequest={choosing=false},title={Text("Choose WhatsApp")},text={
         Column {
