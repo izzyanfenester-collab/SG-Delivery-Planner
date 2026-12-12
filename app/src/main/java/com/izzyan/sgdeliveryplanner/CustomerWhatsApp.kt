@@ -27,31 +27,70 @@ class WhatsAppPreferences(context: Context) {
 fun orderMessageDraft(order: CustomerOrder): String? =
     order.originalMessage?.takeIf { it.isNotBlank() }?.trim()
 
-/**
- * Compose the outgoing message using this specific delivery stop, never a postcode lookup.
- * Updated ETA is preferred; for a newly created route without an update, use planned arrival.
- * The imported text stays intact, including individual order items and customer details.
- * Missing price/order text cannot be guessed and must be fixed before sending.
- */
-fun deliveryWhatsAppMessageDraft(stop: Stop): String? {
+/** Check original payment fields without rewriting the customer's order. */
+private val draftTotalLine = Regex("(?im)^[ \\t]*[^\\p{L}\\p{N}\\r\\n]*(?:total|amount)[ \\t]*:[ \\t]*([^\\r\\n]*)")
+private val draftMethod = Regex("(?i)\\b(COD|PAYNOW)\\b")
+private val draftAmount = Regex("(?i)^(?:S\\$|\\$|SGD)?[ \\t]*([0-9]+(?:\\.[0-9]{1,2})?)(?![0-9.])")
+
+fun deliveryPaymentMethod(stop: Stop): String? =
+    stop.order?.paymentStatus?.trim()?.uppercase(Locale.ENGLISH)?.takeIf { it == "COD" || it == "PAYNOW" }
+
+/** An uploaded proof image alone is not verification. Confirmation is explicit per draft. */
+fun deliveryWhatsAppDraftIssue(stop: Stop): String? {
+    val order = stop.order ?: return "Customer order unavailable."
+    val original = orderMessageDraft(order) ?: return "Original WhatsApp order is missing. Re-import or correct this order before messaging."
+    val method = deliveryPaymentMethod(stop)
+    if (method == "COD" && (order.parcelPrice == null || order.parcelPrice.signum() < 0))
+        return "COD amount is missing or invalid. Review this order before messaging."
+    val totals = draftTotalLine.findAll(original).map { it.groupValues[1].trim() }.toList()
+    val originalMethods = totals.flatMap { total -> draftMethod.findAll(total).map { it.value.uppercase(Locale.ENGLISH) }.toList() }.distinct()
+    val originalAmounts = totals.mapNotNull { draftAmount.find(it)?.groupValues?.get(1)?.toBigDecimalOrNull() }
+    if (originalMethods.size > 1 || (method != null && originalMethods.any { it != method }) ||
+        (order.parcelPrice != null && originalAmounts.any { it.compareTo(order.parcelPrice) != 0 }))
+        return "Original WhatsApp payment details conflict with this parcel. Review the payment method and amount before messaging. The original order has not been changed."
+    return null
+}
+
+/** Match the Delivery screen's displayed start and finish, never invent an ETA. */
+private fun deliveryDraftEta(stop: Stop): Pair<LocalDateTime, LocalDateTime>? {
+    val updated = stop.etaArrival?.takeIf { it.isNotBlank() }
+    val start = runCatching { LocalDateTime.parse(updated ?: stop.arrival) }.getOrNull() ?: return null
+    val end = runCatching { LocalDateTime.parse(if (updated != null) stop.etaLeave ?: stop.leave else stop.leave) }.getOrNull() ?: return null
+    return if (end.isBefore(start)) null else start to end
+}
+
+/** Only the selected stop's order is used. Unknown and unconfirmed payment never imply paid. */
+fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): String? {
+    if (deliveryWhatsAppDraftIssue(stop) != null) return null
     val order = stop.order ?: return null
     val original = orderMessageDraft(order) ?: return null
-    val amount = order.parcelPrice ?: return null
-    val etaText = stop.etaArrival?.takeIf { it.isNotBlank() } ?: stop.arrival
-    val eta = runCatching { LocalDateTime.parse(etaText) }.getOrNull() ?: return null
-    val formatter = DateTimeFormatter.ofPattern("h.mma", Locale.ENGLISH)
-    fun formatted(value: LocalDateTime) = value.format(formatter).lowercase(Locale.ENGLISH)
+    val method = deliveryPaymentMethod(stop)
+    val eta = deliveryDraftEta(stop)
+    val codFormatter = DateTimeFormatter.ofPattern("h.mma", Locale.ENGLISH)
+    val standardFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+    fun codTime(value: LocalDateTime) = value.format(codFormatter).lowercase(Locale.ENGLISH)
+    fun standardTime(value: LocalDateTime) = value.format(standardFormatter)
     return buildString {
-        appendLine("Hi! I’ll be delivering your COD parcel today.")
-        appendLine()
-        append("*COD Amount: S$").append(amount.setScale(2, RoundingMode.HALF_UP).toPlainString()).appendLine("*")
-        append("*ETA : ").append(formatted(eta)).append(" - ").append(formatted(eta.plusMinutes(10))).appendLine("*")
-        appendLine()
+        if (method == "COD") {
+            appendLine("Hi! I’ll be delivering your COD parcel today.")
+            appendLine()
+            append("*COD Amount: S$").append(requireNotNull(order.parcelPrice).setScale(2, RoundingMode.HALF_UP).toPlainString()).appendLine("*")
+            eta?.let { append("*ETA : ").append(codTime(it.first)).append(" - ").append(codTime(it.second)).appendLine("*") }
+            appendLine()
+        } else {
+            appendLine("Hi! Your parcel is out for delivery today.")
+            if (method == "PAYNOW") {
+                appendLine(if (payNowConfirmed) "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment method: PayNow*")
+            }
+            eta?.let { append("⏰ *ETA: ").append(standardTime(it.first)).append(" – ").append(standardTime(it.second)).appendLine("*") }
+            appendLine()
+            appendLine()
+        }
         appendLine("Order Details :")
         appendLine("=================================")
         appendLine(original)
         appendLine("=================================")
-        appendLine("To make the delivery process easier and faster, please have the exact cash ready.")
+        if (method == "COD") appendLine("To make the delivery process easier and faster, please have the exact cash ready.")
         appendLine()
         append("Thank you for your purchase with us! 🙏 We truly appreciate your support. We hope to serve you again for your next order. 😊")
     }

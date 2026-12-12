@@ -11,108 +11,73 @@ import java.math.BigDecimal
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class DeliveryWhatsAppDraftTest {
-    private val sampleMessage = """
-        TT.Co 💍 INVOICE: 6/10/26
+    private fun raw(name: String = "Synthetic A", method: String = "COD", amount: String = "68.00", phone: String = "+6581234567") =
+        "3 - ORDER SYNTHETIC SUIT:\n\nName: " + name + "\nFB: Synthetic FB\n\nCS: 🌸Test🌸\n\nAddress: Blk 645 #06-324 Yishun St 61 Singapore 760645\n\nWhatsapp no.:\nhttps://wa.me/" + phone + "\n\nItem Color & Size:\nSize S\n• Pink -1\n\nFacebook Page: Synthetic Store\n\nTotal: $" + amount + " (" + method + ")"
 
-        Total: $75  (COD)
+    private fun stop(method: String? = "COD", confirmedOriginal: String = method ?: "OTHER", price: BigDecimal? = BigDecimal("68.00"),
+                     original: String? = raw(method = confirmedOriginal), eta: String? = "2026-12-13T10:34:00",
+                     finish: String? = "2026-12-13T10:44:00", phone: String? = "+6581234567", id: String = "synthetic-a"): Stop =
+        Stop(Place("760645", 1.4, 103.8, "645", "Yishun", "Synthetic address"), Leg(1.0, 100.0, 0.0),
+            "2026-12-13T09:00:00", "2026-12-13T09:08:00", 1.0, etaArrival=eta, etaLeave=finish, orderId=id,
+            order=CustomerOrder(orderId=id,postalCode="760645",customerName="Synthetic",phoneNumber=phone,
+                parcelPrice=price,paymentStatus=method,originalMessage=original))
 
-        Nama: Jaliah
-        FB: Jaliah Awang
-
-        Alamat:
-        Block 573, Chua Chu Kang Street 52, #05-276 S 680572
-
-        No.telefon:
-        https://wa.me/+6597298524
-
-        Order:
-        BLOUSE POLKADOT: BT
-        SIZE 5XL
-        1. BLACK
-        2. WHITE
-        PALAZO: BT
-        SIZE 7XL
-        1. BLUE
-        2. CREAM
-    """.trimIndent()
-
-    private fun stop(
-        eta: String? = "2026-10-13T19:10:00",
-        original: String? = sampleMessage,
-        price: BigDecimal? = BigDecimal("75.00"),
-        arrival: String = "2026-10-13T19:21:00",
-        customer: String = "Jaliah",
-    ): Stop = Stop(
-        place = Place("680572", 1.39, 103.74, "573", "Chua Chu Kang", "Block 573 Chua Chu Kang Street 52"),
-        leg = Leg(2.0, 350.0, 40.0),
-        arrival = arrival,
-        leave = "2026-10-13T19:29:00",
-        cumulativeKm = 2.0,
-        etaArrival = eta,
-        order = CustomerOrder(
-            postalCode = "680572",
-            customerName = customer,
-            phoneNumber = "+6597298524",
-            parcelPrice = price,
-            paymentStatus = "COD",
-            originalMessage = original
-        )
-    )
-
-    @Test fun updatedEtaAndActualPriceUseExactRequestedWhatsAppTemplate() {
-        val message = deliveryWhatsAppMessageDraft(stop())!!
-        assertTrue(message.startsWith("Hi! I’ll be delivering your COD parcel today.\n\n*COD Amount: S$75.00*\n*ETA : 7.10pm - 7.20pm*\n\nOrder Details :\n=================================\n"))
-        val expected = buildString {
-            appendLine("Hi! I’ll be delivering your COD parcel today.")
-            appendLine()
-            appendLine("*COD Amount: S$75.00*")
-            appendLine("*ETA : 7.10pm - 7.20pm*")
-            appendLine()
-            appendLine("Order Details :")
-            appendLine("=================================")
-            appendLine(sampleMessage)
-            appendLine("=================================")
-            appendLine("To make the delivery process easier and faster, please have the exact cash ready.")
-            appendLine()
-            append("Thank you for your purchase with us! 🙏 We truly appreciate your support. We hope to serve you again for your next order. 😊")
+    private val closing = "Thank you for your purchase with us! 🙏 We truly appreciate your support. We hope to serve you again for your next order. 😊"
+    @Test fun exactCodTemplateNoAmountOrEtaEmoji() {
+        val expected = "Hi! I’ll be delivering your COD parcel today.\n\n*COD Amount: S$68.00*\n*ETA : 10.34am - 10.44am*\n\nOrder Details :\n=================================\n" +
+            raw() + "\n=================================\nTo make the delivery process easier and faster, please have the exact cash ready.\n\n" + closing
+        assertEquals(expected,deliveryWhatsAppMessageDraft(stop()))
+    }
+    @Test fun exactConfirmedAndUnconfirmedPayNowTemplates() {
+        val parcel=stop(method="PAYNOW")
+        val expected="Hi! Your parcel is out for delivery today.\n💰 *Payment: Paid via PayNow (No payment needed)*\n⏰ *ETA: 10:34 AM – 10:44 AM*\n\n\nOrder Details :\n=================================\n" +
+            raw(method="PAYNOW") + "\n=================================\n\n" + closing
+        assertEquals(expected,deliveryWhatsAppMessageDraft(parcel,true))
+        assertEquals(expected.replace("Payment: Paid via PayNow (No payment needed)","Payment method: PayNow"),deliveryWhatsAppMessageDraft(parcel))
+        assertFalse(deliveryWhatsAppMessageDraft(parcel)!!.contains("exact cash"))
+        val proofOnly=parcel.copy(order=parcel.order!!.copy(paymentProofFileId="synthetic-proof",paymentProofUploadedAt="2026-12-13T09:00:00"))
+        assertFalse(deliveryWhatsAppMessageDraft(proofOnly)!!.contains("Paid via"))
+    }
+    @Test fun missingEtaOmittedAndPlannedRangeUsedWithoutInventedMinutes() {
+        assertFalse(deliveryWhatsAppMessageDraft(stop(eta="bad date"))!!.contains("*ETA"))
+        assertTrue(deliveryWhatsAppMessageDraft(stop(eta=null,finish=null))!!.contains("*ETA : 9.00am - 9.08am*"))
+        val midnight=stop(eta="2026-12-13T23:55:00",finish="2026-12-14T00:05:00")
+        assertTrue(deliveryWhatsAppMessageDraft(midnight)!!.contains("*ETA : 11.55pm - 12.05am*"))
+    }
+    @Test fun missingOrConflictingPaymentRequiresReviewWithoutChangingOriginal() {
+        assertNull(deliveryWhatsAppMessageDraft(stop(price=null)))
+        assertTrue(deliveryWhatsAppDraftIssue(stop(price=null))!!.contains("COD amount"))
+        assertNull(deliveryWhatsAppMessageDraft(stop(original=null)))
+        assertNull(deliveryWhatsAppMessageDraft(stop(method="PAYNOW",confirmedOriginal="COD"),true))
+        assertNull(deliveryWhatsAppMessageDraft(stop(price=BigDecimal("90.00"))))
+        assertTrue(deliveryWhatsAppDraftIssue(stop(price=BigDecimal("90.00")))!!.contains("conflict"))
+        assertEquals(raw(),stop().order!!.originalMessage)
+    }
+    @Test fun unknownPaymentIsNeutralAndNeverClaimsPaid() {
+        val msg=deliveryWhatsAppMessageDraft(stop(method=null,price=null),true)!!
+        assertTrue(msg.startsWith("Hi! Your parcel is out for delivery today."))
+        assertFalse(msg.contains("COD Amount"))
+        assertFalse(msg.contains("Paid via"))
+        assertFalse(msg.contains("exact cash"))
+    }
+    @Test fun samePostalDifferentOrdersOpenOnlyTheirOwnEditableDraft() {
+        val a=stop()
+        val b=stop(method="PAYNOW",phone="+6587654321",id="synthetic-b",original=raw("Synthetic B","PAYNOW",phone="+6587654321"))
+        assertEquals(a.place.postal,b.place.postal)
+        assertNotEquals(a.orderId,b.orderId)
+        for(parcel in listOf(a,b)) for(choice in WhatsAppChoice.entries) {
+            val msg=deliveryWhatsAppMessageDraft(parcel)!!
+            val intent=customerWhatsAppIntent(parcel.order!!.phoneNumber!!,choice,msg)
+            assertEquals(Intent.ACTION_VIEW,intent.action)
+            assertEquals(choice.packageName,intent.getPackage())
+            assertEquals(parcel.order!!.phoneNumber!!.removePrefix("+"),intent.data!!.lastPathSegment)
+            assertEquals(msg,intent.data!!.getQueryParameter("text"))
+            assertNull(intent.extras)
+            assertTrue(msg.contains(if(parcel.orderId=="synthetic-a") "Name: Synthetic A" else "Name: Synthetic B"))
+            assertFalse(msg.contains(if(parcel.orderId=="synthetic-a") "Name: Synthetic B" else "Name: Synthetic A"))
         }
-        assertEquals(expected, message)
-        assertTrue(message.contains(sampleMessage))
-        assertTrue(message.contains("No.telefon:\nhttps://wa.me/+6597298524"))
-        assertTrue(message.contains("\n=================================\nTo make the delivery process easier and faster, please have the exact cash ready.\n\n"))
-        assertTrue(message.endsWith("Thank you for your purchase with us! 🙏 We truly appreciate your support. We hope to serve you again for your next order. 😊"))
-        assertFalse(message.contains("ETA : 7.21pm"))
-        val intent = customerWhatsAppIntent("+6597298524", WhatsAppChoice.PERSONAL, message)
-        assertEquals(Intent.ACTION_VIEW, intent.action)
-        assertEquals(message, intent.data!!.getQueryParameter("text"))
-        assertEquals("6597298524", intent.data!!.lastPathSegment)
-    }
-
-    @Test fun plannedEtaFallbackWhenNoUpdatedEtaAndAcrossMidnight() {
-        val planned = deliveryWhatsAppMessageDraft(stop(eta = null))!!
-        assertTrue(planned.contains("*ETA : 7.21pm - 7.31pm*"))
-        val midnight = deliveryWhatsAppMessageDraft(stop(eta = "2026-10-13T23:55:00"))!!
-        assertTrue(midnight.contains("*ETA : 11.55pm - 12.05am*"))
-    }
-
-    @Test fun missingOriginalOrPriceNeverInventsCustomerOrderOrAmount() {
-        assertNull(deliveryWhatsAppMessageDraft(stop(original = null)))
-        assertNull(deliveryWhatsAppMessageDraft(stop(price = null)))
-        assertNull(deliveryWhatsAppMessageDraft(stop(eta = "bad datetime")))
-        assertNull(deliveryWhatsAppMessageDraft(stop().copy(order = null)))
-    }
-
-    @Test fun separateCustomersAtSamePostalNeverLeakEachOthersOrder() {
-        val first = stop(original = sampleMessage, customer = "Jaliah")
-        val second = stop(original = sampleMessage.replace("Jaliah", "Aminah").replace("1. BLACK", "1. GREEN"),
-            customer = "Aminah", price = BigDecimal("120"))
-        val a = deliveryWhatsAppMessageDraft(first)!!
-        val b = deliveryWhatsAppMessageDraft(second)!!
-        assertTrue(a.contains("Nama: Jaliah"))
-        assertFalse(a.contains("Nama: Aminah"))
-        assertTrue(b.contains("Nama: Aminah"))
-        assertFalse(b.contains("Nama: Jaliah"))
-        assertTrue(b.contains("*COD Amount: S$120.00*"))
-        assertFalse(a.contains("1. GREEN"))
+        assertNull(normalizeCustomerPhone(null))
+        assertNull(normalizeCustomerPhone("invalid"))
+        assertThrows(IllegalArgumentException::class.java) { customerWhatsAppIntent("invalid",draft="test") }
     }
 }

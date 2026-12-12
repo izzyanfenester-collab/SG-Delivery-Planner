@@ -423,37 +423,56 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
     val context = LocalContext.current
     var choosing by remember(order.orderId) { mutableStateOf(false) }
     var selected by remember(order.orderId) { mutableStateOf(WhatsAppChoice.PERSONAL) }
-    val draft = deliveryWhatsAppMessageDraft(stop)
-    Button(
-        onClick = {
-            val phone = order.phoneNumber
-            when {
-                draft == null -> android.widget.Toast.makeText(context,
-                    "Message details are missing (original WhatsApp order, parcel price or ETA). Re-import or correct this order before messaging.",
-                    android.widget.Toast.LENGTH_LONG).show()
-                normalizeCustomerPhone(phone) == null -> android.widget.Toast.makeText(context,
-                    "Customer phone number unavailable.", android.widget.Toast.LENGTH_LONG).show()
-                else -> {
-                    // Open the customer's chat immediately; honour a saved WhatsApp/Business preference.
-                    // If no default is saved, try personal WhatsApp first and Business second.
-                    val preferred = vm.whatsappPreferences.default ?: WhatsAppChoice.PERSONAL
-                    val available = listOf(preferred, WhatsAppChoice.entries.first { it != preferred })
-                    val installed = available.firstOrNull { choice ->
-                        customerWhatsAppIntent(phone!!, choice, draft)
-                            .resolveActivity(context.packageManager) != null
-                    }
-                    if (installed == null || !openCustomerWhatsApp(context, phone!!, installed, draft)) {
-                        selected = preferred
-                        choosing = true
-                    }
+    var confirmPayNow by remember(order.orderId) { mutableStateOf(false) }
+    var pendingDraft by remember(order.orderId) { mutableStateOf<String?>(null) }
+    fun launchDraft(confirmed: Boolean) {
+        val phone = order.phoneNumber
+        val issue = deliveryWhatsAppDraftIssue(stop)
+        val draft = deliveryWhatsAppMessageDraft(stop, confirmed)
+        when {
+            normalizeCustomerPhone(phone) == null -> android.widget.Toast.makeText(context,
+                "Customer phone number unavailable.", android.widget.Toast.LENGTH_LONG).show()
+            draft == null -> android.widget.Toast.makeText(context,
+                issue ?: "Message details are missing. Review this order before messaging.",
+                android.widget.Toast.LENGTH_LONG).show()
+            else -> {
+                val preferred = vm.whatsappPreferences.default ?: WhatsAppChoice.PERSONAL
+                val available = listOf(preferred, WhatsAppChoice.entries.first { it != preferred })
+                val installed = available.firstOrNull { choice ->
+                    customerWhatsAppIntent(phone!!, choice, draft).resolveActivity(context.packageManager) != null
+                }
+                if (installed == null || !openCustomerWhatsApp(context, phone!!, installed, draft)) {
+                    pendingDraft = draft
+                    selected = preferred
+                    choosing = true
                 }
             }
+        }
+    }
+    Button(
+        onClick = {
+            if (deliveryPaymentMethod(stop) == "PAYNOW" && normalizeCustomerPhone(order.phoneNumber) != null &&
+                deliveryWhatsAppDraftIssue(stop) == null) confirmPayNow = true
+            else launchDraft(false)
         },
         enabled = !vm.busy,
         modifier = Modifier.heightIn(min = 44.dp),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = SGColors.SecondaryBackground, contentColor = Color.White)
     ) { Text("Send message", style = MaterialTheme.typography.labelLarge) }
+
+    if (confirmPayNow) AlertDialog(
+        onDismissRequest = { confirmPayNow = false },
+        title = { Text("Confirm PayNow payment") },
+        text = { Text("Have you verified that this parcel's PayNow payment was received? Only confirm after checking the actual payment.") },
+        confirmButton = { TextButton(onClick = { confirmPayNow = false; launchDraft(true) }) { Text("Payment confirmed") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { confirmPayNow = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmPayNow = false; launchDraft(false) }) { Text("Not confirmed") }
+            }
+        }
+    )
 
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
@@ -473,12 +492,12 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
-                            if (openCustomerWhatsApp(context, order.phoneNumber!!, selected, requireNotNull(draft))) choosing = false
+                            if (openCustomerWhatsApp(context, order.phoneNumber!!, selected, requireNotNull(pendingDraft))) choosing = false
                         }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)
                     ) { Text("Just once") }
                     Button(
                         onClick = {
-                            if (openCustomerWhatsApp(context, order.phoneNumber!!, selected, requireNotNull(draft))) {
+                            if (openCustomerWhatsApp(context, order.phoneNumber!!, selected, requireNotNull(pendingDraft))) {
                                 vm.whatsappPreferences.updateDefault(selected)
                                 choosing = false
                             }
