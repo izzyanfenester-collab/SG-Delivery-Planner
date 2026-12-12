@@ -146,7 +146,6 @@ class OrderProofAndReportTest {
         assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         assertTrue(file.name.endsWith(".png"))
     }
-
     @Test fun importedOrdersUseCompact893ReportAndKeepOriginalDetailsInHistory() {
         val originalMessage = """
             10 - ORDER SYNTHETIC BLOUSE:
@@ -160,114 +159,7 @@ class OrderProofAndReportTest {
             Size 3XL
             • Sage green - 1
             Facebook Page: Synthetic Shop
-            Total: ${'
-        val base = plan().stops[0]
-        fun report(mode: String, status: String): Bitmap {
-            val stop = base.copy(
-                status = status,
-                holdReason = if (status == "ON_HOLD") "Customer not home | No answer" else null,
-                order = base.order!!.copy(paymentStatus = mode)
-            )
-            return BitmapFactory.decodeFile(generateSingleDeliveryReport(app, stop, 0).absolutePath)
-        }
-        fun countStatusArtwork(bitmap: Bitmap, status: String): Int {
-            var count = 0
-            for (y in 40 until minOf(250, bitmap.height) step 2)
-                for (x in 780 until minOf(1040, bitmap.width) step 2) {
-                    val pixel = bitmap.getPixel(x,y)
-                    val r=Color.red(pixel); val g=Color.green(pixel); val b=Color.blue(pixel)
-                    val matches = when(status) {
-                        "DELIVERED" -> g>150 && g>r*2 && g>b*2
-                        "ON_HOLD" -> r>150 && g<100 && b<100
-                        else -> r>170 && g>75 && g<r*.8 && b<80
-                    }
-                    if(matches) count++
-                }
-            return count
-        }
-        // Confirm that report rendering uses the actual graphic colors, not the
-        // obsolete solid-purple / yellow payment capsules. These tests contain
-        // no proof photos, keeping the badge scan region unambiguous.
-        fun countBrandPixels(bitmap: Bitmap, payNow: Boolean): Int {
-            var count = 0
-            for (y in 275 until minOf(bitmap.height, 850) step 2)
-                for (x in 790 until minOf(bitmap.width, 1035) step 2) {
-                    val pixel = bitmap.getPixel(x, y)
-                    val r = Color.red(pixel)
-                    val g = Color.green(pixel)
-                    val b = Color.blue(pixel)
-                    val matches = if (payNow) {
-                        r in 80..245 && b in 65..235 && g < 130 && b > g + 30
-                    } else {
-                        r > 165 && g < 120 && b < 125
-                    }
-                    if (matches) count++
-                }
-            return count
-        }
-        val delivered = report("PAYNOW","DELIVERED")
-        assertTrue("Attached green DELIVERED artwork missing top-right",countStatusArtwork(delivered,"DELIVERED")>500)
-        assertTrue("Premium PayNow wordmark missing from Delivery Report PNG",
-            countBrandPixels(delivered, payNow = true) > 40)
-        delivered.recycle()
-        val held = report("COD","ON_HOLD")
-        assertTrue("Attached red ON HOLD artwork missing top-right",countStatusArtwork(held,"ON_HOLD")>500)
-        assertTrue("Premium red COD logo missing from Delivery Report PNG",
-            countBrandPixels(held, payNow = false) > 40)
-        held.recycle()
-        val pending = report("COD","PENDING")
-        assertTrue("Attached orange PENDING artwork missing top-right",countStatusArtwork(pending,"PENDING")>500)
-        pending.recycle()
-        assertEquals("PayNow",paymentModeBadge(base.order!!.copy(paymentStatus="PAYNOW"))!!.label)
-        assertEquals("Cash On Delivery",paymentModeBadge(base.order!!.copy(paymentStatus="COD"))!!.label)
-        assertEquals("Delivered",reportStatusBadge("DELIVERED").label)
-        assertEquals("On Hold",reportStatusBadge("ON_HOLD").label)
-    }
-    @Test fun roomReopenRetainsCustomerBothProofsAndFilesAfterDelivered() = kotlinx.coroutines.runBlocking {
-        val store=OrderProofStore(app)
-        val id=store.import(Uri.fromFile(image(Color.GREEN)),ProofKind.DELIVERY)
-        val updated=updateOrderProof(updateOrderProof(plan(),"order-0",ProofKind.PAYMENT,id,"2026-10-10T10:00:00"),"order-0",ProofKind.DELIVERY,id,"2026-10-10T10:01:00")
-        val delivered=reviewStop(updated,"DELIVERED","2026-10-10T10:02:00")
-        Repository(app).save(delivered)
-        val reopened=Repository(app)
-        val loaded=reopened.decode(reopened.dao.route(delivered.id)!!)
-        assertEquals(delivered.stops[0].order,loaded.stops[0].order)
-        assertEquals("DELIVERED",loaded.stops[0].status)
-        assertEquals("Helen Unit #10-288",customerAddress(loaded.stops[0]))
-        assertNotNull(OrderProofStore(app).file(loaded.stops[0].order!!.proofFileId))
-        assertEquals("OtherCustomer",loaded.stops[1].order!!.customerName)
-    }
-    @Test fun businessWhatsAppUsesExactPhoneWithoutContextAndHandlesMissingApp() {
-        val intent=customerWhatsAppIntent("9152 5714",WhatsAppChoice.BUSINESS)
-        assertEquals("com.whatsapp.w4b",intent.`package`)
-        assertEquals("https://wa.me/6591525714",intent.data.toString())
-        assertNull(intent.extras); assertNull(intent.data!!.query)
-        assertFalse(openCustomerWhatsApp(app,"9152 5714",WhatsAppChoice.BUSINESS))
-        assertEquals("WhatsApp Business is not installed.",ShadowToast.getTextOfLatestToast())
-    }
-    @Test fun whatsappDefaultPersistsAndAskEveryTimeRestoresChooser() {
-        val prefs=WhatsAppPreferences(app)
-        assertNull(prefs.default)
-        prefs.updateDefault(WhatsAppChoice.BUSINESS)
-        assertEquals(WhatsAppChoice.BUSINESS,WhatsAppPreferences(app).default)
-        customerWhatsAppIntent("91525714",WhatsAppChoice.PERSONAL) // Just once has no preference mutation.
-        assertEquals(WhatsAppChoice.BUSINESS,prefs.default)
-        assertFalse(openCustomerWhatsApp(app,"91525714",prefs.default!!))
-        assertEquals(WhatsAppChoice.BUSINESS,WhatsAppPreferences(app).default)
-        prefs.updateDefault(null)
-        assertNull(WhatsAppPreferences(app).default)
-    }
-    @Test fun whatsappTargetsExactPhoneAndNeverPrefillsMessageAndMissingAppIsSafe() {
-        val intent=customerWhatsAppIntent("+65 8383 6087")
-        assertEquals("com.whatsapp",intent.`package`);assertEquals("https://wa.me/6583836087",intent.data.toString())
-        assertNull(intent.data!!.query);assertNull(intent.extras)
-        assertFalse(openCustomerWhatsApp(app,"+6583836087"));assertEquals("WhatsApp is not installed.",ShadowToast.getTextOfLatestToast())
-        Shadows.shadowOf(app.packageManager).addResolveInfoForIntent(intent,ResolveInfo().apply{activityInfo=ActivityInfo().apply{packageName="com.whatsapp";name="ChatActivity";exported=true}})
-        assertTrue(openCustomerWhatsApp(app,"+6583836087"))
-        assertEquals("https://wa.me/6583836087",Shadows.shadowOf(app).nextStartedActivity.data.toString())
-    }
-}
-}90 (PAYNOW)
+            Total: ${'$'}90 (PAYNOW)
         """.trimIndent()
         val imported = parseCustomerOrders(originalMessage).orders.single()
         assertEquals(originalMessage, imported.originalMessage)
@@ -290,114 +182,7 @@ class OrderProofAndReportTest {
             "Delivery Report", "Stop 1 · 733894", "Customer : Sample Customer",
             "Phone : +65 8000 0000",
             "Address : Blk 123 Sample Road #05-35 Singapore 733894",
-            "Parcel Price : ${'
-        val base = plan().stops[0]
-        fun report(mode: String, status: String): Bitmap {
-            val stop = base.copy(
-                status = status,
-                holdReason = if (status == "ON_HOLD") "Customer not home | No answer" else null,
-                order = base.order!!.copy(paymentStatus = mode)
-            )
-            return BitmapFactory.decodeFile(generateSingleDeliveryReport(app, stop, 0).absolutePath)
-        }
-        fun countStatusArtwork(bitmap: Bitmap, status: String): Int {
-            var count = 0
-            for (y in 40 until minOf(250, bitmap.height) step 2)
-                for (x in 780 until minOf(1040, bitmap.width) step 2) {
-                    val pixel = bitmap.getPixel(x,y)
-                    val r=Color.red(pixel); val g=Color.green(pixel); val b=Color.blue(pixel)
-                    val matches = when(status) {
-                        "DELIVERED" -> g>150 && g>r*2 && g>b*2
-                        "ON_HOLD" -> r>150 && g<100 && b<100
-                        else -> r>170 && g>75 && g<r*.8 && b<80
-                    }
-                    if(matches) count++
-                }
-            return count
-        }
-        // Confirm that report rendering uses the actual graphic colors, not the
-        // obsolete solid-purple / yellow payment capsules. These tests contain
-        // no proof photos, keeping the badge scan region unambiguous.
-        fun countBrandPixels(bitmap: Bitmap, payNow: Boolean): Int {
-            var count = 0
-            for (y in 275 until minOf(bitmap.height, 850) step 2)
-                for (x in 790 until minOf(bitmap.width, 1035) step 2) {
-                    val pixel = bitmap.getPixel(x, y)
-                    val r = Color.red(pixel)
-                    val g = Color.green(pixel)
-                    val b = Color.blue(pixel)
-                    val matches = if (payNow) {
-                        r in 80..245 && b in 65..235 && g < 130 && b > g + 30
-                    } else {
-                        r > 165 && g < 120 && b < 125
-                    }
-                    if (matches) count++
-                }
-            return count
-        }
-        val delivered = report("PAYNOW","DELIVERED")
-        assertTrue("Attached green DELIVERED artwork missing top-right",countStatusArtwork(delivered,"DELIVERED")>500)
-        assertTrue("Premium PayNow wordmark missing from Delivery Report PNG",
-            countBrandPixels(delivered, payNow = true) > 40)
-        delivered.recycle()
-        val held = report("COD","ON_HOLD")
-        assertTrue("Attached red ON HOLD artwork missing top-right",countStatusArtwork(held,"ON_HOLD")>500)
-        assertTrue("Premium red COD logo missing from Delivery Report PNG",
-            countBrandPixels(held, payNow = false) > 40)
-        held.recycle()
-        val pending = report("COD","PENDING")
-        assertTrue("Attached orange PENDING artwork missing top-right",countStatusArtwork(pending,"PENDING")>500)
-        pending.recycle()
-        assertEquals("PayNow",paymentModeBadge(base.order!!.copy(paymentStatus="PAYNOW"))!!.label)
-        assertEquals("Cash On Delivery",paymentModeBadge(base.order!!.copy(paymentStatus="COD"))!!.label)
-        assertEquals("Delivered",reportStatusBadge("DELIVERED").label)
-        assertEquals("On Hold",reportStatusBadge("ON_HOLD").label)
-    }
-    @Test fun roomReopenRetainsCustomerBothProofsAndFilesAfterDelivered() = kotlinx.coroutines.runBlocking {
-        val store=OrderProofStore(app)
-        val id=store.import(Uri.fromFile(image(Color.GREEN)),ProofKind.DELIVERY)
-        val updated=updateOrderProof(updateOrderProof(plan(),"order-0",ProofKind.PAYMENT,id,"2026-10-10T10:00:00"),"order-0",ProofKind.DELIVERY,id,"2026-10-10T10:01:00")
-        val delivered=reviewStop(updated,"DELIVERED","2026-10-10T10:02:00")
-        Repository(app).save(delivered)
-        val reopened=Repository(app)
-        val loaded=reopened.decode(reopened.dao.route(delivered.id)!!)
-        assertEquals(delivered.stops[0].order,loaded.stops[0].order)
-        assertEquals("DELIVERED",loaded.stops[0].status)
-        assertEquals("Helen Unit #10-288",customerAddress(loaded.stops[0]))
-        assertNotNull(OrderProofStore(app).file(loaded.stops[0].order!!.proofFileId))
-        assertEquals("OtherCustomer",loaded.stops[1].order!!.customerName)
-    }
-    @Test fun businessWhatsAppUsesExactPhoneWithoutContextAndHandlesMissingApp() {
-        val intent=customerWhatsAppIntent("9152 5714",WhatsAppChoice.BUSINESS)
-        assertEquals("com.whatsapp.w4b",intent.`package`)
-        assertEquals("https://wa.me/6591525714",intent.data.toString())
-        assertNull(intent.extras); assertNull(intent.data!!.query)
-        assertFalse(openCustomerWhatsApp(app,"9152 5714",WhatsAppChoice.BUSINESS))
-        assertEquals("WhatsApp Business is not installed.",ShadowToast.getTextOfLatestToast())
-    }
-    @Test fun whatsappDefaultPersistsAndAskEveryTimeRestoresChooser() {
-        val prefs=WhatsAppPreferences(app)
-        assertNull(prefs.default)
-        prefs.updateDefault(WhatsAppChoice.BUSINESS)
-        assertEquals(WhatsAppChoice.BUSINESS,WhatsAppPreferences(app).default)
-        customerWhatsAppIntent("91525714",WhatsAppChoice.PERSONAL) // Just once has no preference mutation.
-        assertEquals(WhatsAppChoice.BUSINESS,prefs.default)
-        assertFalse(openCustomerWhatsApp(app,"91525714",prefs.default!!))
-        assertEquals(WhatsAppChoice.BUSINESS,WhatsAppPreferences(app).default)
-        prefs.updateDefault(null)
-        assertNull(WhatsAppPreferences(app).default)
-    }
-    @Test fun whatsappTargetsExactPhoneAndNeverPrefillsMessageAndMissingAppIsSafe() {
-        val intent=customerWhatsAppIntent("+65 8383 6087")
-        assertEquals("com.whatsapp",intent.`package`);assertEquals("https://wa.me/6583836087",intent.data.toString())
-        assertNull(intent.data!!.query);assertNull(intent.extras)
-        assertFalse(openCustomerWhatsApp(app,"+6583836087"));assertEquals("WhatsApp is not installed.",ShadowToast.getTextOfLatestToast())
-        Shadows.shadowOf(app.packageManager).addResolveInfoForIntent(intent,ResolveInfo().apply{activityInfo=ActivityInfo().apply{packageName="com.whatsapp";name="ChatActivity";exported=true}})
-        assertTrue(openCustomerWhatsApp(app,"+6583836087"))
-        assertEquals("https://wa.me/6583836087",Shadows.shadowOf(app).nextStartedActivity.data.toString())
-    }
-}
-}90.00",
+            "Parcel Price : ${'$'}90.00",
             "Report generated: 12 Dec 2026, 10:43 PM (Singapore)"
         ).joinToString("\n", postfix = "\n")
         assertEquals(expected, singleDeliveryReportText(restored, 0, generated))
@@ -405,8 +190,7 @@ class OrderProofAndReportTest {
         val withDetails = BitmapFactory.decodeFile(generateSingleDeliveryReport(app, restored, 0).path)
         val withoutDetails = BitmapFactory.decodeFile(generateSingleDeliveryReport(app, legacy, 0).path)
         try {
-            assertTrue("Imported item details must not alter the compact report pixels",
-                withDetails.sameAs(withoutDetails))
+            assertTrue("Imported item details must not alter the compact report pixels", withDetails.sameAs(withoutDetails))
         } finally {
             withDetails.recycle()
             withoutDetails.recycle()
