@@ -64,4 +64,10 @@ class WhatsAppOrderImport894Test {
         assertNull(parsed.orders.single().paymentStatus)
         assertEquals(1,parseCustomerOrders("Name: Synthetic\nAddress: No postcode\nCS: 654321\nItem Color & Size: 999999").failed)
     }
+    @Test fun chatMetadataStaysLocalButIsNotForwarded() {
+        val prefix = "[31/07, 11:21 pm] Synthetic Runner: "
+        val order = parseCustomerOrders(prefix + sample()).orders.single()
+        assertEquals(prefix + sample(), order.originalMessage)
+        assertEquals(sample(), orderMessageDraft(order))
+    }
 }

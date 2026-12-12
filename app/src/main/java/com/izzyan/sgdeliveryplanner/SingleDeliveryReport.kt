@@ -22,8 +22,8 @@ fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String 
     appendLine("Phone : ${displayCustomerPhone(stop.order?.phoneNumber)}")
     appendLine("Address : ${customerAddress(stop)}")
     appendLine("Parcel Price : ${orderPrice(stop.order)}")
-    appendLine("Payment method : ${orderPayment(stop.order)}")
     stop.order?.originalMessage?.takeIf { it.isNotBlank() }?.let {
+        appendLine("Payment method : ${orderPayment(stop.order)}")
         appendLine("Order details:")
         appendLine(it)
     }

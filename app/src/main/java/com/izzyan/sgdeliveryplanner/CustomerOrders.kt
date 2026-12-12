@@ -105,6 +105,12 @@ private fun label(line: String): OrderLabel? {
 }
 private val chatHeader=Regex("^[ \t]*\\[[0-9]{1,4}[/.-][0-9]{1,2}[^]\\n]*][ \t]*[^:\\n]+:[ \t]*(.*)$")
 private val plainChatHeader=Regex("^[ \t]*[0-9]{1,4}[/.-][0-9]{1,2}(?:[/.-][0-9]{2,4})?,[ \t]*[0-9]{1,2}:[0-9]{2}[^\\n]*? - [^:\\n]+:[ \t]*(.*)$")
+/** Retain export metadata locally, but never forward the runner's chat header to a customer. */
+internal fun whatsappOrderBody(raw: String): String =
+    raw.lineSequence().joinToString("\n") { line ->
+        (chatHeader.matchEntire(line) ?: plainChatHeader.matchEntire(line))?.groupValues?.get(1) ?: line
+    }.trim()
+
 private fun orderHeading(line: String): Boolean {
     if (Regex("(?i)^\\s*\\d+\\s*[-.)]\\s*ORDER\\b").containsMatchIn(line)) return true
     if(label(line)!=null) return false
