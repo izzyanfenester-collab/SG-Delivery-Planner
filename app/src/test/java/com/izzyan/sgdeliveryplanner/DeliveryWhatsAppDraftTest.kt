@@ -42,6 +42,7 @@ class DeliveryWhatsAppDraftTest {
         val current = stop("PAYNOW",raw=raw)
         val expected = """
             Hi! Your parcel is out for delivery today.
+
             💰 *Payment: Paid via PayNow (No payment needed)*
             ⏰ *ETA: 10:34 AM – 10:44 AM*
 
@@ -90,5 +91,51 @@ class DeliveryWhatsAppDraftTest {
         }
         assertFalse(deliveryWhatsAppMessageDraft(first)!!.contains("Synthetic B"))
         assertFalse(deliveryWhatsAppMessageDraft(second)!!.contains("Synthetic A"))
+    }
+
+    @Test fun exportedHeadersAreRemovedFromCodAndBothPayNowDraftsOnly() {
+        val prefixes = listOf(
+            "[12/12, 4:52\u202fpm] Synthetic Sender: ",
+            "[12/12/2026, 16:52:03] Sender B: ",
+            "[2026-12-12 09:24] Sender C: ",
+            "\u200e[12.12.26,\u00a09:24 AM] Sender D:\u00a0",
+            "12/12/2026, 16:52 - Sender E: ",
+            "12-12-26, 4:52 pm - Sender F: "
+        )
+        for (prefix in prefixes) {
+            val cod = stop(raw=prefix + original)
+            val payBody = original.replace("(COD)","(PAYNOW)")
+            val pay = stop("PAYNOW",raw=prefix + payBody)
+            assertEquals(deliveryWhatsAppMessageDraft(stop()),deliveryWhatsAppMessageDraft(cod))
+            assertEquals(deliveryWhatsAppMessageDraft(stop("PAYNOW",raw=payBody),true),deliveryWhatsAppMessageDraft(pay,true))
+            assertEquals(deliveryWhatsAppMessageDraft(stop("PAYNOW",raw=payBody),false),deliveryWhatsAppMessageDraft(pay,false))
+            assertEquals(prefix + original,cod.order!!.originalMessage)
+            assertEquals(prefix + payBody,pay.order!!.originalMessage)
+            assertNull(deliveryMessageMismatch(cod.order!!))
+        }
+    }
+
+    @Test fun cleanOnlyLeadingEnvelopeAndPreserveAllBodyCharacters() {
+        val body = "11 - ORDER SYNTHETIC: [12/12]\r\n\r\nName: Sample A\r\nAddress: Block 1 #01-01 Singapore 123456\r\nCS: 🌸Sample🌸\r\nWhatsapp no.:\r\nhttp.//wa.me/+6580000001\r\nItem Color & Size:\r\n* Blue - 1\r\nNotes: [12/12, 4:52 pm] Example: keep this\r\n[12/12, 4:52 pm] Example: also keep this\r\nTotal: $68 (COD)"
+        assertEquals(body,cleanOutgoingOrderDetails("[12/12, 4:52\u202fpm] Synthetic Sender: " + body))
+        assertEquals(body,cleanOutgoingOrderDetails(body))
+        assertEquals("[12/12] Order: keep",cleanOutgoingOrderDetails("[12/12] Order: keep"))
+        assertEquals("[12/12, 25:99] Note: keep",cleanOutgoingOrderDetails("[12/12, 25:99] Note: keep"))
+        assertEquals("[12/12, 4:52 pm] No sender separator",cleanOutgoingOrderDetails("[12/12, 4:52 pm] No sender separator"))
+        for (heading in listOf("🌸ORDER SAMPLE🌸","TT.Co 💍 INVOICE: 12/12/26","ORDER TUDUNG SAMPLE","11 - ORDER SAMPLE:")) {
+            assertEquals(heading+"\nName: Sample",cleanOutgoingOrderDetails("[12/12, 16:52] Sender: "+heading+"\nName: Sample"))
+        }
+    }
+
+    @Test fun forwardedDraftKeepsPaymentWarningsAndMissingFieldFallbacks() {
+        val raw = "[12/12, 4:52\u202fpm] Sender: " + original
+        val mismatch = stop("PAYNOW",price=BigDecimal("70"),raw=raw,updated="invalid")
+        assertNotNull(deliveryMessageMismatch(mismatch.order!!))
+        val draft=deliveryWhatsAppMessageDraft(mismatch,false)!!
+        assertTrue(draft.startsWith("Hi! Your parcel is out for delivery today.\n\n💰 *Payment method: PayNow*\n"))
+        assertFalse(draft.contains("ETA:"))
+        assertTrue(draft.contains(original))
+        assertNull(deliveryWhatsAppMessageDraft(stop(price=null,raw=raw)))
+        assertNull(deliveryWhatsAppMessageDraft(stop(raw=null)))
     }
 }
