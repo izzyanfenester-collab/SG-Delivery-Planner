@@ -188,7 +188,7 @@ fun savedReportTaxRm(deliveryDate: LocalDate, plans: List<Plan>): String? {
         .filter { it.deliveryDate == deliveryDate && it.summarySavedAt != null }
         .maxByOrNull { it.summarySavedAt.orEmpty() }
         ?: return null
-    return effectiveReportTaxRm(report)
+    return taxMyr(report.tax, report.exchangeRate)
 }
 
 /** A manual tax entry overrides the report only on the selected date. Null restores auto-source. */
@@ -279,35 +279,35 @@ class PaymentLedger(context: Context) {
         return rows
     }
 
-    fun append(record: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
+    fun append(record: PaymentRecord): Boolean {
         require(validPaymentRecord(record)) { "Invalid payment values." }
         val current = read()
         require(current.size < 10000) { "Payment history is full. Back up your records." }
-        prefs.edit().putString("records", gson.toJson(current + record)).commit()
+        return prefs.edit().putString("records", gson.toJson(current + record)).commit()
     }
 
     /** Check both position and value: identical payments on the same date remain distinct. */
-    fun replaceAt(index: Int, original: PaymentRecord, updated: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
+    fun replaceAt(index: Int, original: PaymentRecord, updated: PaymentRecord): Boolean {
         require(validPaymentRecord(updated)) { "Invalid payment values." }
         val records = read().toMutableList()
         require(index in records.indices && records[index] == original) {
             "Payment record changed. Close and reopen it before editing."
         }
         records[index] = updated
-        prefs.edit().putString("records", gson.toJson(records)).commit()
+        return prefs.edit().putString("records", gson.toJson(records)).commit()
     }
 
-    fun deleteAt(index: Int, original: PaymentRecord): Boolean = synchronized(UserDataWriteLock) {
+    fun deleteAt(index: Int, original: PaymentRecord): Boolean {
         val records = read().toMutableList()
         require(index in records.indices && records[index] == original) {
             "Payment record changed. Close and reopen it before deleting."
         }
         records.removeAt(index)
-        prefs.edit().putString("records", gson.toJson(records)).commit()
+        return prefs.edit().putString("records", gson.toJson(records)).commit()
     }
 
-    /** Validate the complete merge before any routes, metadata or photos are committed. */
-    internal fun previewRestore(imported: List<PaymentRecord>): Pair<List<PaymentRecord>, Int> {
+    /** Merge instead of overwriting; keep real duplicate entries while making repeated restores idempotent. */
+    fun mergeRestored(imported: List<PaymentRecord>): Int {
         require(imported.size <= 10000 && imported.all(::validPaymentRecord)) { "Invalid backed-up payments." }
         val current = read()
         val currentCounts = current.groupingBy { it }.eachCount()
@@ -317,18 +317,12 @@ class PaymentLedger(context: Context) {
             seen[record] = number
             number > (currentCounts[record] ?: 0)
         }
+        if (extra.isEmpty()) return 0
         require(current.size + extra.size <= 10000) { "Too many payment records to restore." }
-        return (current + extra) to extra.size
-    }
-
-    /** Merge instead of overwriting; keep real duplicate entries while making repeated restores idempotent. */
-    fun mergeRestored(imported: List<PaymentRecord>): Int = synchronized(UserDataWriteLock) {
-        val (merged, added) = previewRestore(imported)
-        if (added == 0) return@synchronized 0
-        check(prefs.edit().putString("records", gson.toJson(merged)).commit()) {
+        check(prefs.edit().putString("records", gson.toJson(current + extra)).commit()) {
             "Payment history could not be saved. Retry restore."
         }
-        added
+        return extra.size
     }
 }
 

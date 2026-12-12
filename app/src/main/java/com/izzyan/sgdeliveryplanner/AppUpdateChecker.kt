@@ -153,10 +153,7 @@ internal class AppReleaseChecker(
                 if (!response.isSuccessful) reason = "GitHub API unavailable (HTTP " + response.code + ")."
                 else {
                     published = runCatching {
-                        val text=response.body?.byteStream()?.use {
-                            it.readBoundedUtf8(512*1024,"App release metadata")
-                        } ?: error("Empty app release metadata")
-                        parseOfficialAppRelease(text)
+                        parseOfficialAppRelease(response.body?.string().orEmpty())
                     }.getOrNull()
                     if (published == null) reason = "No valid official APK was found."
                 }

@@ -106,11 +106,10 @@ Remark: Fuel receipt retained""",
     }
 
     @Test
-    fun askEveryTimeRetainsOriginalShareChooserWithCompleteReport() {
+    fun shareReportOpensAnAndroidChooserWithTheCompleteReport() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        WhatsAppPreferences(app).updateDefault(null)
         val plan = route()
-        assertNull(openSummaryReportShare(app,summaryReportShareIntent(app,plan)))
+        openSummaryReportShare(app,summaryReportShareIntent(app,plan))
         val chooser = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         assertEquals("Share Report", chooser.getCharSequenceExtra(Intent.EXTRA_TITLE))

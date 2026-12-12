@@ -43,7 +43,6 @@ internal fun valhallaRequest(origin: GpsPoint, destination: GpsPoint, heading: F
         addProperty("costing", "auto")
         addProperty("language", "en-US")
         addProperty("banner_instructions", true)
-        addProperty("turn_lanes", true)
         addProperty("voice_instructions", true)
         add("directions_options", JsonObject().apply { addProperty("units", "kilometers") })
         add("locations", JsonArray().apply {
@@ -75,8 +74,7 @@ internal fun parseNavigationRoute(json: String, origin: GpsPoint, destination: G
     ))
 }
 
-internal data class NavigationRouteResult(val route: DirectionsRoute, val signs: List<RouteSignMetadata>, val shape: List<GpsPoint>,
-    val visualGuidance: VisualGuidanceRoute885)
+internal data class NavigationRouteResult(val route: DirectionsRoute, val signs: List<RouteSignMetadata>, val shape: List<GpsPoint>)
 internal class NavigationRateLimited(val retryMs: Long) : IOException(ROUTE_UNAVAILABLE)
 
 internal class ValhallaClient(
@@ -109,8 +107,7 @@ internal class ValhallaClient(
                     if (!it.isSuccessful) throw IOException("Routing service unavailable")
                     val json = it.body?.string() ?: error("Empty response")
                     val parsed = parseNavigationRoute(json, origin, destination)
-                    return@withContext NavigationRouteResult(parsed, NavigationPanelSigns.metadata(json), decodeNavigationGeometry(parsed.geometry),
-                        VisualGuidanceRoute885.parse(json, parsed))
+                    return@withContext NavigationRouteResult(parsed, NavigationPanelSigns.metadata(json), decodeNavigationGeometry(parsed.geometry))
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: NavigationRateLimited) { throw e }

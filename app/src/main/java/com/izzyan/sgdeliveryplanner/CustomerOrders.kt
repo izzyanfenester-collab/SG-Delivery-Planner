@@ -98,79 +98,67 @@ private fun label(line: String): OrderLabel? {
         "alamat", "address" -> OrderField.ADDRESS
         "no telefon", "notelefon", "phone", "phone no", "telephone", "whatsapp", "whatsapp no" -> OrderField.PHONE
         "total", "amount" -> OrderField.PRICE
-        "order", "item", "items", "item color & size", "item colour & size", "item color and size", "item colour and size", "tarikh order", "date", "fb", "fb name", "page", "facebook page", "cs", "notes", "note", "remarks", "remark", "size", "colour", "color", "quantity" -> OrderField.END
+        "order", "item", "tarikh order", "date", "fb", "page" -> OrderField.END
         else -> return null
     }
     return OrderLabel(field,match.groupValues[2])
 }
 private val chatHeader=Regex("^[ \t]*\\[[0-9]{1,4}[/.-][0-9]{1,2}[^]\\n]*][ \t]*[^:\\n]+:[ \t]*(.*)$")
 private val plainChatHeader=Regex("^[ \t]*[0-9]{1,4}[/.-][0-9]{1,2}(?:[/.-][0-9]{2,4})?,[ \t]*[0-9]{1,2}:[0-9]{2}[^\\n]*? - [^:\\n]+:[ \t]*(.*)$")
-/** Retain export metadata locally, but never forward the runner's chat header to a customer. */
-internal fun whatsappOrderBody(raw: String): String =
-    raw.lineSequence().joinToString("\n") { line ->
-        (chatHeader.matchEntire(line) ?: plainChatHeader.matchEntire(line))?.groupValues?.get(1) ?: line
-    }.trim()
-
 private fun orderHeading(line: String): Boolean {
-    if (Regex("(?i)^\\s*\\d+\\s*[-.)]\\s*ORDER\\b").containsMatchIn(line)) return true
     if(label(line)!=null) return false
     val clean=line.trimStart().replace(Regex("^[^\\p{L}\\p{N}]+"), "")
     return Regex("(?i)^ORDER\\b|\\bINVOICE[ \t]*:").containsMatchIn(clean)
 }
+// Fourth template only: numbered headings and trailing totals.
+// Legacy recognition and field boundaries are deliberately unchanged.
+private val numberedOrderHeading = Regex("(?i)^\\s*\\d+\\s*[-–—]\\s*ORDER\\b[^\\r\\n]*")
+private val numberedMetadata = Regex("(?i)^[\\s]*(?:CS|Facebook[ \\t]+(?:Name|Page)|Item[ \\t]+Colou?r[ \\t]*&[ \\t]*Size|Order[ \\t]+Notes|Notes|Remarks)[ \\t]*:[ \\t]*(.*)$")
+private fun numberedLabel(line: String): OrderLabel? =
+    label(line) ?: numberedMetadata.matchEntire(line)?.let { OrderLabel(OrderField.END, it.groupValues[1]) }
+
 fun parseCustomerOrders(raw: String): OrderImport {
     if(raw.isBlank()) return OrderImport(emptyList(),0)
     val blocks=mutableListOf<List<String>>()
     var lines=mutableListOf<String>()
     var seen=mutableSetOf<OrderField>()
+    var numbered=false
     fun flush() {
         if(lines.any {it.isNotBlank()}) blocks.add(lines.toList())
-        lines=mutableListOf();seen=mutableSetOf()
+        lines=mutableListOf();seen=mutableSetOf();numbered=false
     }
-    // Totals following an address belong to the same order.
-    // Remember total-first layout only for ambiguous headingless legacy blocks.
-    var legacyTotalFirst = false
-    var headed = false
-    var firstPrimary: OrderField? = null
-    fun finish() {
-        if (firstPrimary != null) legacyTotalFirst = firstPrimary == OrderField.PRICE
-        flush()
-        headed = false
-        firstPrimary = null
-    }
-    val input = raw.replace("\r\n","\n").replace('\r','\n').lines()
-    input.forEachIndexed { index, original ->
+    raw.replace("\r\n","\n").replace('\r','\n').lineSequence().forEach { original ->
         val header=chatHeader.matchEntire(original) ?: plainChatHeader.matchEntire(original)
-        if(header!=null) finish()
+        if(header!=null) flush()
         val line=header?.groupValues?.get(1) ?: original
-        val field=label(line)?.field
-        val heading=orderHeading(line)
+        val newNumbered=numberedOrderHeading.matches(line)
+        if(newNumbered && lines.any { it.isNotBlank() }) flush()
+        val field=(if(numbered) numberedLabel(line) else label(line))?.field
         val primary=field in listOf(OrderField.NAME,OrderField.PRICE,OrderField.ADDRESS)
-        val nextField = if (field == OrderField.PRICE && !headed && legacyTotalFirst &&
-            OrderField.ADDRESS in seen && OrderField.PRICE !in seen) {
-            input.asSequence().drop(index+1).firstOrNull { it.isNotBlank() }?.let { label(it)?.field }
-        } else null
-        if ((heading && seen.isNotEmpty()) || (primary && field in seen) ||
-            (field == OrderField.PRICE && nextField == OrderField.NAME) ||
-            (field == OrderField.NAME && OrderField.ADDRESS in seen)) finish()
-        if (heading) headed = true
-        if (primary && firstPrimary == null) firstPrimary = field
-        lines.add(original)
-        field?.let {seen.add(it)}
+        val boundary=if(numbered) {
+            (orderHeading(line) && seen.isNotEmpty()) || (primary && field in seen)
+        } else {
+            (orderHeading(line) && seen.isNotEmpty()) ||
+                (primary && (field in seen || (OrderField.ADDRESS in seen && field != OrderField.ADDRESS)))
+        }
+        if(!newNumbered && boundary) flush()
+        if(newNumbered) numbered=true
+        lines.add(line)
+        (if(numbered) numberedLabel(line) else label(line))?.field?.let {seen.add(it)}
     }
     flush()
     var failed=0
     val failedOrders=mutableListOf<FailedCustomerOrder>()
     val orders=blocks.mapNotNull { block ->
+        val isNumbered=block.firstOrNull { it.isNotBlank() }?.let { numberedOrderHeading.matches(it) } == true
         val fields=mutableMapOf<OrderField,String>()
         var current: OrderField?=null
         val value=StringBuilder()
         fun save() {current?.let {fields.putIfAbsent(it,value.toString().trim())};value.clear()}
-        block.forEach { original ->
-            val header=chatHeader.matchEntire(original) ?: plainChatHeader.matchEntire(original)
-            val line=header?.groupValues?.get(1) ?: original
-            val found=label(line)
+        block.forEach { line ->
+            val found=if(isNumbered) numberedLabel(line) else label(line)
             if(found!=null) {save();current=found.field;value.append(found.value)}
-            else if(orderHeading(line)) {save();current=null}
+            else if(orderHeading(line) || (isNumbered && numberedOrderHeading.matches(line))) {save();current=null}
             else if(current!=null) {if(value.isNotEmpty()) value.append('\n');value.append(line)}
         }
         save()
@@ -204,7 +192,7 @@ fun parseCustomerOrders(raw: String): OrderImport {
             val phoneField=fields[OrderField.PHONE].orEmpty()
             val phone=Regex("(?i)wa\\.me/\\+?([0-9]+)").find(phoneField)?.groupValues?.get(1)
                 ?: phoneField.lines().firstOrNull {it.isNotBlank()}
-            val total=fields[OrderField.PRICE].orEmpty()
+            val total=fields[OrderField.PRICE].orEmpty().let { if(isNumbered) it.lines().firstOrNull { line -> line.isNotBlank() }.orEmpty() else it }
             val amount=Regex("(?i)^(?:\\$[ \t]*|SGD[ \t]*)?([0-9]+(?:\\.[0-9]{1,2})?)(?![0-9.])").find(total)?.groupValues?.get(1)
             CustomerOrder(postalCode=postal,customerName=fields[OrderField.NAME]?.lines()?.firstOrNull {it.isNotBlank()},
                 phoneNumber=normalizeCustomerPhone(phone),fullAddress=address,

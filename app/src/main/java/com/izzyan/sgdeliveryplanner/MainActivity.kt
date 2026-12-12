@@ -79,6 +79,9 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() { super.onResume(); DeliveryVoiceAnnouncements.resume() }
+    override fun onPause() { DeliveryVoiceAnnouncements.pause(); super.onPause() }
+    override fun onDestroy() { DeliveryVoiceAnnouncements.close(); super.onDestroy() }
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(englishAppContext(newBase))
     }
@@ -92,7 +95,6 @@ class MainActivity : ComponentActivity() {
         org.osmdroid.config.Configuration.getInstance().userAgentValue = packageName
         runCatching { PostalDatasetScheduler.schedule(applicationContext) }
         runCatching { AppUpdateScheduler.schedule(applicationContext) }
-        runCatching { RoadSpeedUpdateScheduler875.schedule(applicationContext) }
         runCatching { OfflineMapUpdateScheduler.schedule(applicationContext) }
         setContent {
             val vm: PlannerViewModel = viewModel()
@@ -102,12 +104,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-fun time(value: String): String = time(value,LocalDate.now(ZoneId.of("Asia/Singapore")))
-
-internal fun time(value: String, today: LocalDate): String = runCatching {
+fun time(value: String): String = runCatching {
     val dateTime = LocalDateTime.parse(value)
     dateTime.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)) +
-        if (dateTime.toLocalDate() != today)
+        if (dateTime.toLocalDate() != LocalDate.now(ZoneId.of("Asia/Singapore")))
             " (${dateTime.toLocalDate()})" else ""
 }.getOrDefault(value)
 
@@ -1031,24 +1031,21 @@ private fun HoldDialog(onDismiss: () -> Unit, onConfirm: (String?, String?) -> U
     )
 }
 @Composable
-internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, current: Boolean,
-    showShareReport: Boolean = true, formatTime: (String) -> String = ::time, onClick: () -> Unit) {
-    DeliveryStatusStampFrame("Route", stop.status,
-        hasMessageButton = stop.order?.phoneNumber != null, showCurrentDelivery = current) { stamp ->
+private fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, current: Boolean, showShareReport: Boolean = true, onClick: () -> Unit) {
     SGDeliveryCard(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         borderColor = if (current) SGColors.Gold else null
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(stamp.anchor("header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${index + 1}. ${stop.place.postal}", Modifier.weight(1f).then(stamp.anchor("title")), style = MaterialTheme.typography.titleLarge, onTextLayout = { stamp.text("title", it) })
-                DeliveryStatusOriginalFootprint(stamp, stop.status) { StatusBadge(stop.status) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${index + 1}. ${stop.place.postal}", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                StatusBadge(stop.status)
             }
             if (current || stop.order?.phoneNumber != null) {
-                Row(Modifier.fillMaxWidth().then(stamp.anchor("header")), verticalAlignment = Alignment.CenterVertically) {
-                    if (current) Text("Current delivery", Modifier.weight(1f).then(stamp.anchor("current")), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelLarge, onTextLayout = { stamp.text("current", it) })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (current) Text("Current delivery", Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelLarge)
                     else Spacer(Modifier.weight(1f))
-                    stop.order?.takeIf { it.phoneNumber != null }?.let { Box(stamp.anchor("message")) { SendOrderMessageButton(vm, stop) } }
+                    stop.order?.takeIf { it.phoneNumber != null }?.let { SendOrderMessageButton(vm, stop) }
                 }
             }
             if (stop.order == null) {
@@ -1079,16 +1076,15 @@ internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, cur
                         size = 82.dp)
                 }
             }
-            Text("Planned arrival: ${formatTime(stop.arrival)} • Departure: ${formatTime(stop.leave)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            stop.etaArrival?.let { Text("Updated ETA: ${formatTime(it)} • Finish: ${formatTime(stop.etaLeave ?: stop.leave)}", style = MaterialTheme.typography.bodyMedium) }
-            stop.completedAt?.let { Text("Actual / Delivered at: ${formatTime(it)}", style = MaterialTheme.typography.bodyMedium) }
+            Text("Planned arrival: ${time(stop.arrival)} • Departure: ${time(stop.leave)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            stop.etaArrival?.let { Text("Updated ETA: ${time(it)} • Finish: ${time(stop.etaLeave ?: stop.leave)}", style = MaterialTheme.typography.bodyMedium) }
+            stop.completedAt?.let { Text("Actual / Delivered at: ${time(it)}", style = MaterialTheme.typography.bodyMedium) }
             holdDetails(stop)?.let { Text("On hold: $it", style = MaterialTheme.typography.bodyMedium) }
             Text("Distance from previous stop: ${km(stop.leg.km)}")
             if (showShareReport) OrderShareButton(stop,index,!vm.busy)
             Text(if (normalizedStatus(stop.status) == "DELIVERED") "Tap to view this delivery" else "Tap to revisit this delivery", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
-}
 }
 
 @Composable
@@ -1334,7 +1330,7 @@ fun History(vm: PlannerViewModel) {
     var opened by remember { mutableStateOf<SavedRoute?>(null) }
     opened?.let { record ->
         runCatching { vm.repo.decode(record) }.getOrNull()?.let { savedPlan ->
-            HistoryViewOnly(savedPlan, onClose = { opened = null }, onSaveSummary = { updated -> vm.saveHistoricalSummary(updated) })
+            HistoryViewOnly(savedPlan) { opened = null }
         }
     }
     fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
@@ -1348,7 +1344,7 @@ fun History(vm: PlannerViewModel) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(SGDimensions.Normal),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             PageTitle("Route history", "Tap an unfinished route to continue delivery. Completed routes remain view-only.")
@@ -1380,7 +1376,7 @@ fun History(vm: PlannerViewModel) {
                 borderColor = p?.let { historyStatusAccent(savedDeliveryStatus(it)).copy(alpha = .38f) }
                     ?: PremiumGold.copy(alpha = .25f)
             ) {
-                Column(Modifier.padding(horizontal = SGDimensions.Normal, vertical = 8.dp)) {
+                Column(Modifier.padding(SGDimensions.Normal), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (selecting) Checkbox(record.id in selected, { toggle(record.id) }, enabled = !vm.busy)
                     if (p == null) {
                         Text("This saved route could not be read. Its stored data has been kept.")
@@ -1390,13 +1386,13 @@ fun History(vm: PlannerViewModel) {
                         // Chop stays within a fixed, compact right-side slot.
                         // No overlay on date, progress values, action buttons or proof controls.
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().heightIn(min = 76.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.Top
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(p.deliveryDate.toString(),
                                     style = MaterialTheme.typography.titleLarge)

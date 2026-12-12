@@ -78,14 +78,14 @@ class StartLocationSettings(context: Context) {
         if (!prefs.edit().putString("selected", gson.toJson(location)).commit())
             throw PlannerError("Could not save the start location. Please try again.")
     }
-    fun saveHome(location: StartLocation): StartLocation = synchronized(UserDataWriteLock) {
+    fun saveHome(location: StartLocation): StartLocation {
         checkLocation(location)
         val home = location.copy(type = "HOME", label = "Home",
             address = location.address.ifBlank { location.displayName })
         val snapshot = gson.toJson(home)
         if (!prefs.edit().putString("home", snapshot).commit())
             throw PlannerError("Could not save your Home location. Please try again.")
-        home
+        return home
     }
     private fun read(key: String): StartLocation? = runCatching {
         gson.fromJson(prefs.getString(key, null), StartLocation::class.java)?.takeIf { it.isValid() }

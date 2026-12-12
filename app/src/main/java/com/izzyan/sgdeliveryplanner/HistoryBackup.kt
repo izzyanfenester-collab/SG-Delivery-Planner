@@ -1,15 +1,12 @@
 package com.izzyan.sgdeliveryplanner
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.*
 import java.security.MessageDigest
 import java.time.LocalDateTime
@@ -21,7 +18,6 @@ data class HistoryRestoreResult(val restored:Int, val skipped:Int, val photos:In
 
 /** A portable, unencrypted ZIP with saved routes and their private proof images. */
 class HistoryBackup(private val context:Context, private val dao:PlannerDao) {
-    private companion object { val restoreLock=Mutex() }
     private val gson=Gson()
     private val store=OrderProofStore(context)
     private val paymentLedger=PaymentLedger(context)
@@ -74,12 +70,7 @@ class HistoryBackup(private val context:Context, private val dao:PlannerDao) {
         }
         return digest.digest()
     }
-    private fun restoreStrings(prefs:SharedPreferences, values:Map<String,String?>) {
-        val editor=prefs.edit()
-        values.forEach { (key,value) -> if(value==null)editor.remove(key) else editor.putString(key,value) }
-        check(editor.commit()) { "Could not roll back restore metadata." }
-    }
-    suspend fun restore(uri:Uri):HistoryRestoreResult=restoreLock.withLock { withContext(Dispatchers.IO) {
+    suspend fun restore(uri:Uri):HistoryRestoreResult=withContext(Dispatchers.IO) {
         val tmp=File(context.cacheDir,"restore_"+UUID.randomUUID()).apply { check(mkdirs()) }
         try {
             val images=linkedMapOf<String,File>()
@@ -175,53 +166,26 @@ class HistoryBackup(private val context:Context, private val dao:PlannerDao) {
                     require(hash(existing).contentEquals(hash(file))) { "Existing proof photo conflict; no data overwritten." }
                 }
             }
-            synchronized(UserDataWriteLock) {
-                paymentLedger.previewRestore(payments)
-                taxOverrideLedger.previewRestore(overrides)
-            }
             val newFiles=mutableListOf<File>()
             try {
                 images.forEach { (id,file) ->
                     if(store.file(id)==null) {
                         val dir=File(context.filesDir,"order_proofs").apply { check(isDirectory||mkdirs()) }
                         val dest=File(dir,id)
-                        check(dest.createNewFile()) { "Proof photo appeared during restore; retry." }
+                        file.copyTo(dest,overwrite=false)
                         newFiles.add(dest)
-                        file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
                     }
                 }
-                synchronized(UserDataWriteLock) {
-                    // All writers to these keys share this lock. Restore only the keys
-                    // we own so unrelated settings are never overwritten during rollback.
-                    val paymentPrefs=context.getSharedPreferences("payment_ledger",Context.MODE_PRIVATE)
-                    val homePrefs=context.getSharedPreferences("start_end_locations",Context.MODE_PRIVATE)
-                    val snapshots=listOf(
-                        paymentPrefs to mapOf("records" to paymentPrefs.getString("records",null),
-                            "tax_overrides_by_date" to paymentPrefs.getString("tax_overrides_by_date",null)),
-                        homePrefs to mapOf("home" to homePrefs.getString("home",null)))
-                    var metadataTouched=false
-                    var restoredPayments=0
-                    try {
-                        val restored=dao.restoreRoutesWithMetadata(rows) {
-                            metadataTouched=true
-                            // Revalidate under the lock; other writes may have happened
-                            // while proof files were copied. Any failure rolls back Room.
-                            restoredPayments=paymentLedger.mergeRestored(payments)
-                            taxOverrideLedger.mergeRestored(overrides)
-                            restoredHome?.let { StartLocationSettings(context).saveHome(it) }
-                        }.count { it!=-1L }
-                        HistoryRestoreResult(restored,rows.size-restored,newFiles.size,restoredPayments)
-                    } catch(e:Exception) {
-                        if(metadataTouched) snapshots.forEach { (prefs,values) ->
-                            runCatching { restoreStrings(prefs,values) }.exceptionOrNull()?.let(e::addSuppressed)
-                        }
-                        throw e
-                    }
-                }
+                val restored=dao.insertRestoredRoutes(rows).count { it!=-1L }
+                // Restore on top of existing data; repeated ZIP imports do not duplicate payments.
+                val restoredPayments=paymentLedger.mergeRestored(payments)
+                taxOverrideLedger.mergeRestored(overrides)
+                restoredHome?.let { StartLocationSettings(context).saveHome(it) }
+                HistoryRestoreResult(restored,rows.size-restored,newFiles.size,restoredPayments)
             } catch(e:Exception) {
                 newFiles.forEach { it.delete() }
                 throw e
             }
         } finally { tmp.deleteRecursively() }
-    } }
+    }
 }
