@@ -61,10 +61,28 @@ private fun deliveryDraftEta(stop: Stop, cod: Boolean): String? {
     return formatted(start) + (if (cod) " - " else " – ") + formatted(end)
 }
 
+/** Strip only a leading WhatsApp export envelope. Never edit the saved order or any body line. */
+private const val exportDate = """(?:[0-9]{4}[/.\-][0-9]{1,2}[/.\-][0-9]{1,2}|[0-9]{1,2}[/.\-][0-9]{1,2}(?:[/.\-][0-9]{2,4})?)"""
+private const val exportTime = """(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?:\h*(?:am|pm))?"""
+private const val exportLeading = """\A[\h\u200E\u200F\u202A-\u202E\uFEFF]*"""
+private const val exportSender = """\h*[^:\r\n\[\]]{1,128}:\h*(?=[^\h\r\n])"""
+private val bracketedExportPrefix = Regex(
+    exportLeading + """\[""" + exportDate + """(?:\h*,\h*|\h+)""" + exportTime + """\h*\]""" + exportSender,
+    RegexOption.IGNORE_CASE
+)
+private val plainExportPrefix = Regex(
+    exportLeading + exportDate + """\h*,\h*""" + exportTime + """\h+[-–—]\h+""" + exportSender,
+    RegexOption.IGNORE_CASE
+)
+internal fun cleanOutgoingOrderDetails(original: String): String {
+    val header = bracketedExportPrefix.find(original) ?: plainExportPrefix.find(original) ?: return original
+    return original.substring(header.range.last + 1)
+}
+
 /** Creates an editable draft only. Confirmation is explicit per draft and never changes payment records. */
 fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): String? {
     val order = stop.order ?: return null
-    val original = order.originalMessage?.takeIf { it.isNotBlank() } ?: return null
+    val original = order.originalMessage?.takeIf { it.isNotBlank() }?.let(::cleanOutgoingOrderDetails)?.takeIf { it.isNotBlank() } ?: return null
     val method = deliveryPaymentMethod(order)
     val amount = order.parcelPrice
     if (method == "COD" && (amount == null || amount.signum() < 0)) return null
@@ -80,6 +98,7 @@ fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): 
         } else {
             appendLine("Hi! Your parcel is out for delivery today.")
             if (method == "PAYNOW") {
+                appendLine()
                 appendLine(if (payNowConfirmed) "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment method: PayNow*")
             }
             eta?.let { appendLine("⏰ *ETA: $it*") }
