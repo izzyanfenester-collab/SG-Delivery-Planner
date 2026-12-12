@@ -98,7 +98,7 @@ private fun label(line: String): OrderLabel? {
         "alamat", "address" -> OrderField.ADDRESS
         "no telefon", "notelefon", "phone", "phone no", "telephone", "whatsapp", "whatsapp no" -> OrderField.PHONE
         "total", "amount" -> OrderField.PRICE
-        "order", "item", "tarikh order", "date", "fb", "page" -> OrderField.END
+        "order", "item", "items", "item color & size", "item colour & size", "item color and size", "item colour and size", "tarikh order", "date", "fb", "fb name", "page", "facebook page", "cs", "notes", "note", "remarks", "remark", "size", "colour", "color", "quantity" -> OrderField.END
         else -> return null
     }
     return OrderLabel(field,match.groupValues[2])
@@ -106,6 +106,7 @@ private fun label(line: String): OrderLabel? {
 private val chatHeader=Regex("^[ \t]*\\[[0-9]{1,4}[/.-][0-9]{1,2}[^]\\n]*][ \t]*[^:\\n]+:[ \t]*(.*)$")
 private val plainChatHeader=Regex("^[ \t]*[0-9]{1,4}[/.-][0-9]{1,2}(?:[/.-][0-9]{2,4})?,[ \t]*[0-9]{1,2}:[0-9]{2}[^\\n]*? - [^:\\n]+:[ \t]*(.*)$")
 private fun orderHeading(line: String): Boolean {
+    if (Regex("(?i)^\\s*\\d+\\s*[-.)]\\s*ORDER\\b").containsMatchIn(line)) return true
     if(label(line)!=null) return false
     val clean=line.trimStart().replace(Regex("^[^\\p{L}\\p{N}]+"), "")
     return Regex("(?i)^ORDER\\b|\\bINVOICE[ \t]*:").containsMatchIn(clean)
@@ -119,15 +120,35 @@ fun parseCustomerOrders(raw: String): OrderImport {
         if(lines.any {it.isNotBlank()}) blocks.add(lines.toList())
         lines=mutableListOf();seen=mutableSetOf()
     }
-    raw.replace("\r\n","\n").replace('\r','\n').lineSequence().forEach { original ->
+    // Totals following an address belong to the same order.
+    // Remember total-first layout only for ambiguous headingless legacy blocks.
+    var legacyTotalFirst = false
+    var headed = false
+    var firstPrimary: OrderField? = null
+    fun finish() {
+        if (firstPrimary != null) legacyTotalFirst = firstPrimary == OrderField.PRICE
+        flush()
+        headed = false
+        firstPrimary = null
+    }
+    val input = raw.replace("\r\n","\n").replace('\r','\n').lines()
+    input.forEachIndexed { index, original ->
         val header=chatHeader.matchEntire(original) ?: plainChatHeader.matchEntire(original)
-        if(header!=null) flush()
+        if(header!=null) finish()
         val line=header?.groupValues?.get(1) ?: original
         val field=label(line)?.field
+        val heading=orderHeading(line)
         val primary=field in listOf(OrderField.NAME,OrderField.PRICE,OrderField.ADDRESS)
-        if((orderHeading(line) && seen.isNotEmpty()) ||
-            (primary && (field in seen || (OrderField.ADDRESS in seen && field != OrderField.ADDRESS)))) flush()
-        lines.add(line)
+        val nextField = if (field == OrderField.PRICE && !headed && legacyTotalFirst &&
+            OrderField.ADDRESS in seen && OrderField.PRICE !in seen) {
+            input.asSequence().drop(index+1).firstOrNull { it.isNotBlank() }?.let { label(it)?.field }
+        } else null
+        if ((heading && seen.isNotEmpty()) || (primary && field in seen) ||
+            (field == OrderField.PRICE && nextField == OrderField.NAME) ||
+            (field == OrderField.NAME && OrderField.ADDRESS in seen)) finish()
+        if (heading) headed = true
+        if (primary && firstPrimary == null) firstPrimary = field
+        lines.add(original)
         field?.let {seen.add(it)}
     }
     flush()
@@ -138,7 +159,9 @@ fun parseCustomerOrders(raw: String): OrderImport {
         var current: OrderField?=null
         val value=StringBuilder()
         fun save() {current?.let {fields.putIfAbsent(it,value.toString().trim())};value.clear()}
-        block.forEach { line ->
+        block.forEach { original ->
+            val header=chatHeader.matchEntire(original) ?: plainChatHeader.matchEntire(original)
+            val line=header?.groupValues?.get(1) ?: original
             val found=label(line)
             if(found!=null) {save();current=found.field;value.append(found.value)}
             else if(orderHeading(line)) {save();current=null}
