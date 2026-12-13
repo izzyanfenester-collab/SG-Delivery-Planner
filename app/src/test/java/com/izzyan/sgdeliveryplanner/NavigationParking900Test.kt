@@ -3,9 +3,9 @@ package com.izzyan.sgdeliveryplanner
 import org.junit.Assert.*
 import org.junit.Test
 class NavigationParking900Test {
-    val building=GpsPoint(1.35,103.8)
-    val parking=GpsPoint(1.3502,103.8)
-    val shape=listOf(GpsPoint(1.3495,103.8),parking)
+    private val building=GpsPoint(1.35,103.8)
+    private val parking=GpsPoint(1.3502,103.8)
+    private val shape=listOf(GpsPoint(1.3495,103.8),parking)
     @Test fun confirmedPointMustBeNearBlockAndDistinct() {
         assertTrue(NavigationParking900.candidateAllowed(building,parking))
         assertFalse(NavigationParking900.candidateAllowed(building,building))
