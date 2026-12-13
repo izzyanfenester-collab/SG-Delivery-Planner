@@ -77,6 +77,7 @@ internal fun NavigationMap(
     val cameraDirector = remember { NavigationCameraDirector() }
     var lastSmartPaddingFraction by remember { mutableDoubleStateOf(0.44) }
     val visualTracker = remember { NavigationVisualTracker() }
+    val nativeTarget = remember { NavigationNativeTarget901() }
     var lastPaintedProgress by remember { mutableDoubleStateOf(Double.NaN) }
     var mapHeightPixels by remember { mutableIntStateOf(0) }
     var mapWidthPixels by remember { mutableIntStateOf(0) }
@@ -88,6 +89,7 @@ internal fun NavigationMap(
         // Rerouting starts a fresh travelled/remaining division; map style changes do not.
         routeProgress.reset(session.shape)
         visualTracker.clearRouteMatch()
+        nativeTarget.reset()
         cameraDirector.reset()
         lastSmartPaddingFraction = 0.44
         lastPaintedProgress = Double.NaN
@@ -184,7 +186,8 @@ internal fun NavigationMap(
                 locationComponent.renderMode = RenderMode.GPS
                 // Native location animation owns the per-frame interpolation;
                 // actual refresh rate remains hardware and scheduler dependent.
-                locationComponent.setMaxAnimationFps(60)
+                locationComponent.setMaxAnimationFps(view.display?.refreshRate?.toInt()?.coerceIn(30, 120) ?: 60)
+                nativeTarget.reset()
                 cameraDirector.reset()
                 lastPaintedProgress = Double.NaN
                 NavigationMapPalette.apply(style, nightMode)
@@ -246,11 +249,12 @@ internal fun NavigationMap(
         traveledLine = null
         lastPaintedProgress = Double.NaN
         val frame = routeProgress.current()
-        traveledLine = refreshRouteSection(native, null, frame?.traveled.orEmpty(),
+        val smoothRemaining = NavigationRenderGeometry901.render(frame?.remaining ?: session.shape)
+        traveledLine = refreshRouteSection(native, null, NavigationRenderGeometry901.render(frame?.traveled.orEmpty()),
             android.graphics.Color.rgb(128, 128, 128))
-        routeOutline = refreshRouteSection(native, null, frame?.remaining ?: session.shape,
+        routeOutline = refreshRouteSection(native, null, smoothRemaining,
             android.graphics.Color.rgb(4, 51, 123), 17f)
-        routeLine = refreshRouteSection(native, null, frame?.remaining ?: session.shape,
+        routeLine = refreshRouteSection(native, null, smoothRemaining,
             android.graphics.Color.rgb(0, 132, 255), 11f)
         session.routeLineRendered(session.route)
         // Route annotations may be installed after ERP's initial GeoJSON layer.
@@ -386,17 +390,22 @@ internal fun NavigationMap(
         // displayed.bearing. TRACKING_GPS rotates the camera from that same
         // geographic heading. Never subtract camera bearing or rotate the
         // drawable again: MapLibre performs the screen transform itself.
-        native.locationComponent.forceLocationUpdate(displayed)
+        if (nativeTarget.changed(displayed.latitude, displayed.longitude,
+                displayed.bearing.takeIf { displayed.hasBearing() }, displayed.accuracy,
+                displayed.speed.takeIf { displayed.hasSpeed() })) {
+            native.locationComponent.forceLocationUpdate(displayed)
+        }
         session.cameraDisplayedZoom = native.cameraPosition.zoom
         // Keep the route split tied to the same trusted puck boundary, but
         // avoid rebuilding a long polyline for sub-meter GPS noise.
         if (frame != null && (lastPaintedProgress.isNaN() ||
             abs(frame.progressedMeters - lastPaintedProgress) >= 0.75)) {
-            traveledLine = refreshRouteSection(native, traveledLine, frame.traveled,
+            val smoothRemaining = NavigationRenderGeometry901.render(frame.remaining)
+            traveledLine = refreshRouteSection(native, traveledLine, NavigationRenderGeometry901.render(frame.traveled),
                 android.graphics.Color.rgb(128, 128, 128))
-            routeOutline = refreshRouteSection(native, routeOutline, frame.remaining,
+            routeOutline = refreshRouteSection(native, routeOutline, smoothRemaining,
                 android.graphics.Color.rgb(4, 51, 123), 17f)
-            routeLine = refreshRouteSection(native, routeLine, frame.remaining,
+            routeLine = refreshRouteSection(native, routeLine, smoothRemaining,
                 android.graphics.Color.rgb(0, 132, 255), 11f)
             lastPaintedProgress = frame.progressedMeters
         }
