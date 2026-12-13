@@ -45,17 +45,19 @@ class SchedulePhotoTest {
         assertEquals("No START or END depot rows in shared photo", 50, rows.size)
         plan.stops.forEachIndexed { index, stop ->
             val cells = rows[index].cells()
-            assertEquals(7, cells.size)
+            assertEquals(9, cells.size)
             assertEquals((index + 1).toString(), cells[0])
-            assertEquals(stop.place.postal, cells[1])
-            assertEquals("—", cells[2]) // Manual postal has no customer name.
-            assertEquals("-", cells[3]) // No payment mode assigned to this manually created stop.
-            assertEquals(stop.place.area, cells[4])
-            assertFalse(cells[5].contains("2026"))
-            assertFalse(cells[6].contains("2026"))
+            assertEquals("NOT SET", cells[1])
+            assertEquals(stop.place.postal, cells[2])
+            assertEquals("—", cells[3]) // Manual postal has no customer name.
+            assertEquals("NOT SET", cells[4])
+            assertEquals("-", cells[5]) // No payment mode assigned to this manually created stop.
+            assertEquals(stop.place.area, cells[6])
+            assertFalse(cells[7].contains("2026"))
+            assertFalse(cells[8].contains("2026"))
             val formatter = java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
-            assertEquals(LocalDateTime.parse(stop.arrival).format(formatter), cells[5])
-            assertEquals(LocalDateTime.parse(stop.leave).format(formatter), cells[6])
+            assertEquals(LocalDateTime.parse(stop.arrival).format(formatter), cells[7])
+            assertEquals(LocalDateTime.parse(stop.leave).format(formatter), cells[8])
         }
         assertEquals("1", rows.first().stop)
         assertEquals("50", rows.last().stop)
@@ -76,7 +78,7 @@ class SchedulePhotoTest {
         val rows = schedulePhotoRows(original.copy(stops = listOf(adjustedStop)))
         assertEquals("11:57 PM", rows.single().deliveryStart)
         assertEquals("12:05 AM", rows.single().deliveryEnd)
-        assertEquals(7, rows.single().cells().size)
+        assertEquals(9, rows.single().cells().size)
         // The shared image changes presentation only; the stored stop is unchanged.
         assertEquals("2026-10-18T23:57:00", adjustedStop.arrival)
         assertEquals("2026-10-19T00:05:00", adjustedStop.leave)
@@ -135,8 +137,9 @@ class SchedulePhotoTest {
         assertFalse(rows.any { it.stop == "START" || it.stop == "END" })
         assertFalse(rows.any { it.cells().any { cell ->
             cell.contains("Private address") || cell.contains("Private order") ||
-                cell.contains("+65") || cell.contains("200.00")
+                cell.contains("+65")
         } })
+        assertEquals(listOf("$200", "NOT SET", "NOT SET"), rows.map { it.price })
         // Customer names must not be replaced by another parcel at a shared postal code.
         assertEquals(listOf("Cik Jamaliah Hassan", "Nurul Atikah Binti Abidin", "—"),
             rows.map { it.customerName })
@@ -152,7 +155,7 @@ class SchedulePhotoTest {
             else stop
         })
         assertEquals(longName, schedulePhotoRows(modified)[17].customerName)
-        assertEquals(7, schedulePhotoRows(modified)[17].cells().size)
+        assertEquals(9, schedulePhotoRows(modified)[17].cells().size)
         val baselineHeight = generateSchedulePhoto(context, original).let { normal ->
             try {
                 val image = requireNotNull(BitmapFactory.decodeFile(normal.absolutePath))
@@ -163,7 +166,7 @@ class SchedulePhotoTest {
         try {
             val bitmap = requireNotNull(BitmapFactory.decodeFile(expanded.absolutePath))
             try {
-                assertEquals(1440, bitmap.width)
+                assertEquals(1800, bitmap.width)
                 assertTrue("Long names must not be truncated", bitmap.height > baselineHeight)
             } finally { bitmap.recycle() }
         } finally { expanded.delete() }
@@ -181,8 +184,17 @@ class SchedulePhotoTest {
             assertEquals(0xD8, bytes[1].toInt() and 0xFF)
             val bitmap = requireNotNull(BitmapFactory.decodeFile(file.absolutePath))
             try {
-                assertEquals(1440, bitmap.width)
+                assertEquals(1800, bitmap.width)
                 assertTrue(bitmap.height > 250)
+                // JPEG colour tolerance: both new columns yellow, others remain navy.
+                fun yellow(x: Int, y: Int): Boolean {
+                    val c = bitmap.getPixel(x, y)
+                    return android.graphics.Color.red(c) > 205 && android.graphics.Color.green(c) > 205 && android.graphics.Color.blue(c) < 85
+                }
+                for (y in listOf(30, bitmap.height - 30)) {
+                    assertTrue(yellow(119, y)); assertTrue(yellow(729, y))
+                    assertFalse(yellow(35, y)); assertFalse(yellow(275, y))
+                }
             } finally {
                 bitmap.recycle()
             }

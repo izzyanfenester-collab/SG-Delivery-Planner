@@ -20,18 +20,20 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
-/** Seven visible columns; only the imported customer name and payment mode are included. */
+/** Nine visible columns, with supplier and parcel price derived per order. */
 internal data class SchedulePhotoRow(
     val stop: String,
+    val supplier: String,
     val postalCode: String,
     val customerName: String,
+    val price: String,
     val paymentMode: String,
     val area: String,
     val deliveryStart: String,
     val deliveryEnd: String
 ) {
     fun cells(): List<String> = listOf(
-        stop, postalCode, customerName, paymentMode, area, deliveryStart, deliveryEnd
+        stop, supplier, postalCode, customerName, price, paymentMode, area, deliveryStart, deliveryEnd
     )
 }
 
@@ -51,28 +53,29 @@ internal fun schedulePhotoRows(plan: Plan): List<SchedulePhotoRow> =
         val paymentMode = stop.order?.paymentStatus
             ?.trim()?.uppercase(Locale.ENGLISH)
             ?.takeIf { it == "COD" || it == "PAYNOW" } ?: "-"
-        SchedulePhotoRow((index + 1).toString(), stop.place.postal,
+        SchedulePhotoRow((index + 1).toString(), SchedulePhotoFields902.supplier(stop.order), stop.place.postal,
             stop.order?.customerName?.trim()?.takeIf { it.isNotEmpty() } ?: "—",
-            paymentMode, stop.place.area, photoTime(stop.arrival), photoTime(stop.leave))
+            SchedulePhotoFields902.price(stop.order), paymentMode, stop.place.area, photoTime(stop.arrival), photoTime(stop.leave))
     }
 
-private const val PHOTO_WIDTH = 1440
-// Stop | Postal Code | Customer Name | Payment Mode | Area | Delivery Start | Delivery End.
-private val photoWidths = intArrayOf(90, 190, 270, 170, 300, 181, 191)
+private const val PHOTO_WIDTH = 1800
+// Stop | Supplier | Postal Code | Customer Name | Price | Payment Mode | Area | Delivery Start | Delivery End.
+private val photoWidths = intArrayOf(90, 150, 190, 270, 210, 170, 300, 181, 191)
+private fun highlighted902(col: Int) = col == 1 || col == 4
 private const val PHOTO_MARGIN = 24f
 private const val PHOTO_PADDING = 11f
 
 private data class PhotoLine(val layouts: List<StaticLayout>, val height: Float)
 
-private fun photoLayout(text: String, width: Int, header: Boolean): StaticLayout {
+private fun photoLayout(text: String, width: Int, header: Boolean, col: Int): StaticLayout {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (header) SGReportColors.Gold else SGReportColors.White
+        color = if (highlighted902(col)) Color.BLACK else if (header) SGReportColors.Gold else SGReportColors.White
         textSize = if (header) 27f else 28f
         typeface = if (header) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
     }
     return StaticLayout.Builder.obtain(text, 0, text.length, paint,
         width - (2 * PHOTO_PADDING).toInt())
-        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setAlignment(if (col == 4) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
         .setIncludePad(false)
         .build()
 }
@@ -83,16 +86,17 @@ private fun photoLayout(text: String, width: Int, header: Boolean): StaticLayout
  */
 internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
     val entries = listOf(SchedulePhotoRow(
-        "Stop", "Postal Code", "Customer Name", "Payment Mode", "Area", "Delivery Start", "Delivery End"
+        "Stop", "Supplier", "Postal Code", "Customer Name", "Price", "Payment Mode", "Area", "Delivery Start", "Delivery End"
     )) +
         schedulePhotoRows(plan)
     val lines = entries.mapIndexed { index, entry ->
         val layouts = entry.cells().mapIndexed { col, cell ->
-            photoLayout(cell, photoWidths[col], index == 0)
+            photoLayout(cell, photoWidths[col], index == 0, col)
         }
         PhotoLine(layouts, (layouts.maxOf { it.height } + 26f)
             .coerceAtLeast(if (index == 0) 78f else 66f))
     }
+    check(photoWidths.sum() + 2 * PHOTO_MARGIN.toInt() == PHOTO_WIDTH)
     val imageHeight = (2 * PHOTO_MARGIN + lines.sumOf { it.height.toDouble() })
         .toInt().coerceAtLeast(1)
     require(imageHeight <= 12000) { "Schedule photo is too tall to render safely." }
@@ -111,6 +115,7 @@ internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
         val canvas = Canvas(bitmap)
         canvas.drawColor(SGReportColors.Background)
         val background = Paint(Paint.ANTI_ALIAS_FLAG)
+        val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.YELLOW }
         val linesPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = SGReportColors.Divider
             strokeWidth = 1.5f
@@ -125,6 +130,7 @@ internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
             canvas.drawRect(RectF(PHOTO_MARGIN, y, PHOTO_WIDTH - PHOTO_MARGIN, y + row.height), background)
             var x = PHOTO_MARGIN
             row.layouts.forEachIndexed { col, layout ->
+                if (highlighted902(col)) canvas.drawRect(RectF(x, y, x + photoWidths[col], y + row.height), highlight)
                 canvas.save()
                 canvas.translate(x + PHOTO_PADDING, y + (row.height - layout.height) / 2f)
                 layout.draw(canvas)

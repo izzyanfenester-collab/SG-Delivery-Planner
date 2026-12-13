@@ -1,0 +1,124 @@
+name: Build SG Delivery B902 Share Photo TESTING
+on:
+  push:
+    branches: [feature/build-902-share-photo-supplier-price-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-902-share-photo-supplier-price-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Validate isolated B901-based scope
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor ae6d76ea230b3a597e2a8617e8b49cfbfb2f79d4 HEAD
+          python3 - <<'PY'
+          import subprocess
+          allowed={'app/src/main/java/com/izzyan/sgdeliveryplanner/SchedulePhoto.kt','app/src/main/java/com/izzyan/sgdeliveryplanner/SchedulePhotoFields902.kt','app/src/test/java/com/izzyan/sgdeliveryplanner/SchedulePhotoTest.kt','app/src/test/java/com/izzyan/sgdeliveryplanner/SchedulePhotoFields902Test.kt','app/build.gradle.kts','.github/workflows/build-b902-share-photo-testing.yml'}
+          actual=set(subprocess.check_output(['git','diff','--name-only','ae6d76ea230b3a597e2a8617e8b49cfbfb2f79d4','HEAD'],text=True).splitlines())
+          assert actual==allowed, actual ^ allowed
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Restore verified B901 assets
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.90-b901/SG-Delivery-B901-Official.apk -o "$RUNNER_TEMP/B901.apk"
+          echo "da7ea6f27e536979a21533932331bac70cda9d93cdc603e798ce1fc6dce1bd05  $RUNNER_TEMP/B901.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B901.apk') as z:
+              names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert z.testzip() is None
+              assert len(names) == 439, len(names)
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+              assert {str(p.relative_to(Path('app/src/main'))) for p in root.rglob('*') if p.is_file()} == set(names)
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B901 official postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print(f'Restored {len(names)} exact B901 assets; postal database integrity verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          v=15-robolectric-13954326-i7
+          a=android-all-instrumented
+          rel="org/robolectric/$a/$v"
+          mkdir -p "$HOME/.m2/repository/$rel"
+          cd "$HOME/.m2/repository/$rel"
+          for ext in pom jar; do
+            f="$a-$v.$ext"
+            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 "https://repo.maven.apache.org/maven2/$rel/$f" -o "$f.tmp"
+            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 "https://repo.maven.apache.org/maven2/$rel/$f.sha512" -o "$f.sha512"
+            hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+            [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+            printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+            mv "$f.tmp" "$f"
+          done
+          unzip -tq "$a-$v.jar"
+      - name: Run full tests lint and build
+        run: |
+          chmod +x gradlew
+          if ! ./gradlew testDebugUnitTest; then
+            ./gradlew testDebugUnitTest --rerun-tasks --stacktrace
+          fi
+          ./gradlew lintDebug assembleDebug
+      - name: Verify isolated APK and exact B901 compatibility
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='111' versionName='1.4.91-b902-testing'" dist/badging.txt
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B901.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert len(assets(base))==439 and assets(base)==assets(new)
+              assert all(base.read(n)==new.read(n) for n in assets(base))
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(base)==abis(new)
+              db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (base,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          cp "$apk" dist/SG-Delivery-B902-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B902-Testing.apk > SG-Delivery-B902-Testing.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B902-Share-Photo-Testing-APK
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B902-verification-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
