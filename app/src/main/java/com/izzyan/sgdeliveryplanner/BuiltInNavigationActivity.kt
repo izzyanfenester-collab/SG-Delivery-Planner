@@ -127,6 +127,13 @@ class BuiltInNavigationActivity : ComponentActivity() {
         var showCameras by remember { mutableStateOf(false) }
         var showLocalTrafficConsent by remember { mutableStateOf(false) }
         var showGpsSettings by remember { mutableStateOf(false) }
+        session.pendingParking900?.let { candidate ->
+            AlertDialog(onDismissRequest = { session.dismissParking900() },
+                title = { Text("Confirm block drop-off") },
+                text = { Text("Confirm that this point serves the correct block and is a legal, vehicle-accessible parking or drop-off location. Map data alone cannot verify access. Do not select a main road or restricted area.") },
+                confirmButton = { TextButton(onClick = { session.confirmParking900(candidate); retry++ }) { Text("Confirm access point") } },
+                dismissButton = { TextButton(onClick = { session.dismissParking900() }) { Text("Cancel") } })
+        }
         val mapAppearanceStore = remember {
             NavigationMapAppearanceStore(this@BuiltInNavigationActivity)
         }
@@ -537,6 +544,46 @@ private class SessionLocationEngine : LocationEngine {
 
 internal class NavigationSession(private val context: Context, initialDestination: Place) : AutoCloseable {
     var destination by mutableStateOf(initialDestination); private set
+    var vehicleTarget900 by mutableStateOf<GpsPoint?>(null); private set
+    var pendingParking900 by mutableStateOf<GpsPoint?>(null); private set
+    private val parkingPrefs900 = context.getSharedPreferences("navigation_parking_900",Context.MODE_PRIVATE)
+    private fun stationary900(): Boolean = location?.let {
+        it.hasSpeed() && it.speed in 0f..0.8f &&
+            SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L in 0L..5_000L
+    } == true
+    fun selectParking900(point: GpsPoint): Boolean {
+        if(!NavigationParking900.requiresAccess(destination)) return false
+        if(!stationary900()) { message = "Stop safely before selecting block parking."; return true }
+        if(!NavigationParking900.candidateAllowed(GpsPoint(destination.lat,destination.lon),point)) {
+            message = "Select an accessible drop-off near the correct block."; return true
+        }
+        pendingParking900=point
+        return true
+    }
+    fun dismissParking900() { pendingParking900=null }
+    fun confirmParking900(point: GpsPoint) {
+        if(pendingParking900 != point || !stationary900() ||
+            !NavigationParking900.candidateAllowed(GpsPoint(destination.lat,destination.lon),point)) {
+            pendingParking900=null; return
+        }
+        pendingParking900=null
+        vehicleTarget900=point
+        // A new access point invalidates old directions and progress, not the customer record.
+        requestGate.clear(); requestJob?.cancel(); sdk.stopNavigation(); voiceAudio.stop()
+        route=null; shape=emptyList(); remainingMeters=null; remainingSeconds=null
+        baseRemainingSeconds=null; turnMeters=null; arrived=false; offRoute=false; loading=false
+        arrival=ArrivalDetector(); clearVisualGuidance885(); message=null
+    }
+    private fun navigationTarget900(): GpsPoint? =
+        if(NavigationParking900.requiresAccess(destination)) vehicleTarget900
+        else GpsPoint(destination.lat,destination.lon)
+    private var savedParkingOffered900=false
+    private fun savedParking900(): GpsPoint? {
+        val raw=parkingPrefs900.getString(destination.postal,null)?.split(",") ?: return null
+        if(raw.size!=2) return null
+        val point=GpsPoint(raw[0].toDoubleOrNull() ?: return null,raw[1].toDoubleOrNull() ?: return null)
+        return point.takeIf { NavigationParking900.candidateAllowed(GpsPoint(destination.lat,destination.lon),it) }
+    }
     var route by mutableStateOf<DirectionsRoute?>(null); private set
     var shape: List<GpsPoint> = emptyList(); private set
     var location by mutableStateOf<Location?>(null); private set
@@ -1212,7 +1259,22 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     val updatedTraffic = localTraffic.snapshot(now, matched?.segmentIndex)
                     if (updatedTraffic != trafficState) trafficState = updatedTraffic
                 }
-                if (!offRoute && arrival.update(navigationDistance(point, GpsPoint(destination.lat, destination.lon)), fix.accuracy, remainingMeters)) {
+                val target900=navigationTarget900()
+                val accessRequired900=NavigationParking900.requiresAccess(destination)
+                if(accessRequired900 && target900==null) {
+                    message=NavigationParking900.WARNING
+                    if(stationary900() && pendingParking900==null && !savedParkingOffered900) {
+                        savedParkingOffered900=true
+                        pendingParking900=savedParking900()
+                    }
+                    return@collect
+                }
+                val arrivalEligible900 = target900 != null && (!accessRequired900 ||
+                    NavigationParking900.arrivalAllowed(point,target900,shape,fix.accuracy,
+                        fix.speed.takeIf { fix.hasSpeed() },remainingMeters))
+                if(!arrivalEligible900) arrival=ArrivalDetector()
+                if (!offRoute && arrivalEligible900 && target900 != null &&
+                    arrival.update(navigationDistance(point,target900), fix.accuracy, remainingMeters)) {
                     arrived = true; clearVisualGuidance885(); instruction = "Arrived"; remainingMeters = 0.0; baseRemainingSeconds = 0.0; remainingSeconds = 0.0
                     requestJob?.cancel(); sdk.stopNavigation(); voiceAudio.stop()
                     pandaStatus("arrived","You have arrived at the destination.",VoicePriority.CRITICAL)
@@ -1274,7 +1336,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         val trace=decision?.let { RerouteLatency(id,it.confirmingFixMs,now,SystemClock.elapsedRealtime()) }
         latency=trace; latencyRoute=null
         trace?.let { recordLatency("detected",it.detected,it); recordLatency("request-start",it.requested,it) }
-        val target=GpsPoint(destination.lat,destination.lon)
+        val target=navigationTarget900() ?: run { loading=false; message=NavigationParking900.WARNING; return }
         requestJob=owner.launch(start=CoroutineStart.UNDISPATCHED) {
             try {
                 val heading=fix.bearing?.takeIf { (fix.speed?:0f)>=3 && fix.accuracy<=20 }
@@ -1288,6 +1350,17 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     offRoute=true
                     requestRoute(latest,RerouteDecision("stale-route",latest.timeMs))
                     return@launch
+                }
+                if(NavigationParking900.requiresAccess(destination) &&
+                    !NavigationParking900.endpointMatches(target,result.shape)) {
+                    vehicleTarget900=null; route=null; shape=emptyList()
+                    remainingMeters=null; remainingSeconds=null; baseRemainingSeconds=null
+                    sdk.stopNavigation(); voiceAudio.stop(); arrival=ArrivalDetector()
+                    message="Access point not reached by the road network. When safely parked, select another drop-off."
+                    return@launch
+                }
+                if(NavigationParking900.requiresAccess(destination)) {
+                    parkingPrefs900.edit().putString(destination.postal,"${target.lat},${target.lon}").apply()
                 }
                 val newRoute=result.route
                 shape=result.shape

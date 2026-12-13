@@ -127,6 +127,7 @@ internal fun NavigationMap(
         view.getMapAsync { native ->
             map = native
             native.uiSettings.isAttributionEnabled = true
+            native.addOnMapLongClickListener { p -> session.selectParking900(GpsPoint(p.latitude,p.longitude)) }
             native.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE)
                     session.cameraMode = "free"
@@ -219,15 +220,16 @@ internal fun NavigationMap(
         component.renderMode = RenderMode.GPS
     }
 
-    LaunchedEffect(styleReady, session.route, session.destination) {
+    LaunchedEffect(styleReady, session.route, session.destination, session.vehicleTarget900) {
         val native = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
         destinationMarker?.let { runCatching { native.removeMarker(it) } }
         destinationMarker = null
         val dest = session.destination
+        val vehicle = session.vehicleTarget900
         if (GpsPoint(dest.lat, dest.lon).valid()) {
-            destinationMarker = native.addMarker(MarkerOptions().position(LatLng(dest.lat, dest.lon))
-                .title("${dest.postal} • ${dest.address}"))
+            destinationMarker = native.addMarker(MarkerOptions().position(LatLng(vehicle?.lat ?: dest.lat, vehicle?.lon ?: dest.lon))
+                .title(if(vehicle != null) "Confirmed drop-off • ${dest.postal}" else "${dest.postal} • ${dest.address}"))
             if (session.location == null) native.moveCamera(
                 CameraUpdateFactory.newLatLngZoom(LatLng(dest.lat, dest.lon), 14.0))
         }
