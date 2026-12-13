@@ -514,6 +514,8 @@ internal fun NavigationMap(
                 if (session.shape.size >= 2) native.animateCamera(
                     CameraUpdateFactory.newLatLngBounds(
                         LatLngBounds.Builder().includes(session.shape.map { LatLng(it.lat, it.lon) }).build(), 60), 700)
+                else if (GpsPoint(session.destination.lat,session.destination.lon).valid()) native.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(session.destination.lat,session.destination.lon), 17.5), 700)
             }
             "fuel" -> {
                 component.cameraMode = CameraMode.NONE

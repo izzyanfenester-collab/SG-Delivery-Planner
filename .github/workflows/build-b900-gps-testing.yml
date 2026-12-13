@@ -1,0 +1,106 @@
+name: Build SG Delivery B900 GPS TESTING
+on:
+  push:
+    branches: [feature/build-900-gps-smoothing-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: b900-gps-testing
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-900-gps-smoothing-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify exact Official baseline and isolated scope
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor bb24a03d0f5f3aed6dcb4c88ac904669913164d2 HEAD
+          python3 - <<'PY'
+          import subprocess
+          root='app/src/main/java/com/izzyan/sgdeliveryplanner/'
+          test='app/src/test/java/com/izzyan/sgdeliveryplanner/'
+          allowed={root+n for n in ['NavigationMap.kt','NavigationCurve900.kt','NavigationParking900.kt','BuiltInNavigationActivity.kt']} | {test+n for n in ['NavigationCurve900Test.kt','NavigationParking900Test.kt']} | {'app/build.gradle.kts','.github/workflows/build-b900-gps-testing.yml'}
+          changed=set(subprocess.check_output(['git','diff','--name-only','bb24a03d0f5f3aed6dcb4c88ac904669913164d2','HEAD'],text=True).splitlines())
+          assert changed==allowed, changed ^ allowed
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Restore exact B899 assets from verified Official APK
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.88-b899/SG-Delivery-B899-Official.apk -o "$RUNNER_TEMP/B899.apk"
+          echo "3e3c0ef28b079822a956b2d1192dfba911f633b97e24562e36c5a1395962a93b  $RUNNER_TEMP/B899.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root=Path('app/src/main/assets')
+          if root.exists(): shutil.rmtree(root)
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B899.apk') as z:
+              assert z.testzip() is None
+              names=[n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert len(names)==439
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+          with sqlite3.connect((root/'sg_postal_seed.db').resolve().as_uri()+'?mode=ro',uri=True) as db:
+              assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+              assert db.execute('SELECT COUNT(*) FROM postals').fetchone()[0]>=100000
+          PY
+      - name: Full unit tests, lint and isolated debug APK
+        run: |
+          chmod +x gradlew
+          if ! ./gradlew testDebugUnitTest; then
+            ./gradlew testDebugUnitTest --rerun-tasks
+          fi
+          ./gradlew lintDebug assembleDebug
+      - name: Verify isolated package, signature, baseline assets and Room identity
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='109' versionName='1.4.89-b900-testing'" dist/badging.txt
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B899.apk') as old, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert len(assets(old))==439 and assets(old)==assets(new)
+              assert all(old.read(n)==new.read(n) for n in assets(old))
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(old)==abis(new)
+              db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (old,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          cp "$apk" dist/SG-Delivery-B900-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B900-Testing.apk > SG-Delivery-B900-Testing.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B900-GPS-Partial-Testing-APK
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B900-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
