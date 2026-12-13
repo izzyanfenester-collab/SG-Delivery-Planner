@@ -58,11 +58,49 @@ jobs:
               assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
               assert db.execute('SELECT COUNT(*) FROM postals').fetchone()[0]>=100000
           PY
+      - name: Prefetch and verify exact Robolectric API 35 runtime
+        run: |
+          set -euo pipefail
+          # Robolectric 4.16.1 DefaultSdkProvider pins API 35 to this exact SDK.
+          # Fetch before tests to avoid transient HTTP failures in parallel test workers.
+          version=15-robolectric-13954326-i7
+          artifact=android-all-instrumented
+          rel="org/robolectric/$artifact/$version"
+          dest="$HOME/.m2/repository/$rel"
+          mkdir -p "$dest"
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          fetched=false
+          for central in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+            for ext in jar pom; do
+              name="$artifact-$version.$ext"
+              if ! curl --fail --location --retry 4 --retry-all-errors --connect-timeout 15 --max-time 300 "$central/$rel/$name" -o "$stage/$name" ||
+                 ! curl --fail --location --retry 4 --retry-all-errors --connect-timeout 15 --max-time 60 "$central/$rel/$name.sha512" -o "$stage/$name.sha512"; then
+                break
+              fi
+              hash="$(awk 'NR==1 {print $1}' "$stage/$name.sha512")"
+              if ! [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]] ||
+                 ! printf '%s  %s\n' "$hash" "$stage/$name" | sha512sum -c -; then
+                exit 1
+              fi
+              if [[ "$ext" == pom ]]; then
+                unzip -tq "$stage/$artifact-$version.jar"
+                for suffix in jar pom; do
+                  install -m 0644 "$stage/$artifact-$version.$suffix" "$dest/"
+                  install -m 0644 "$stage/$artifact-$version.$suffix.sha512" "$dest/"
+                done
+                fetched=true
+              fi
+            done
+            if "$fetched"; then break; fi
+            rm -f "$stage/"*
+          done
+          test "$fetched" = true
       - name: Full unit tests, lint and isolated debug APK
         run: |
           chmod +x gradlew
           if ! ./gradlew testDebugUnitTest; then
-            ./gradlew testDebugUnitTest --rerun-tasks
+            ./gradlew testDebugUnitTest --rerun-tasks --info --stacktrace
           fi
           ./gradlew lintDebug assembleDebug
       - name: Verify isolated package, signature, baseline assets and Room identity
