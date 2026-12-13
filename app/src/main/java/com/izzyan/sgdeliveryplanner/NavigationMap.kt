@@ -184,7 +184,7 @@ internal fun NavigationMap(
                 locationComponent.renderMode = RenderMode.GPS
                 // Native location animation owns the per-frame interpolation;
                 // actual refresh rate remains hardware and scheduler dependent.
-                locationComponent.setMaxAnimationFps(60)
+                locationComponent.setMaxAnimationFps(view.display?.refreshRate?.toInt()?.coerceIn(30, 120) ?: 60)
                 cameraDirector.reset()
                 lastPaintedProgress = Double.NaN
                 NavigationMapPalette.apply(style, nightMode)
@@ -551,7 +551,7 @@ private fun refreshRouteSection(
         existing?.let { map.removePolyline(it) }
         return null
     }
-    val latLngs = points.map { LatLng(it.lat, it.lon) }
+    val latLngs = NavigationCurve900.render(points).map { LatLng(it.lat, it.lon) }
     if (existing == null) return map.addPolyline(
         PolylineOptions().addAll(latLngs).color(color).width(width))
     existing.points = latLngs
