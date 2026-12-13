@@ -186,14 +186,21 @@ class SchedulePhotoTest {
             try {
                 assertEquals(1800, bitmap.width)
                 assertTrue(bitmap.height > 250)
-                // JPEG colour tolerance: both new columns yellow, others remain navy.
-                fun yellow(x: Int, y: Int): Boolean {
-                    val c = bitmap.getPixel(x, y)
-                    return android.graphics.Color.red(c) > 205 && android.graphics.Color.green(c) > 205 && android.graphics.Color.blue(c) < 85
+                // Both new columns use the original row background, including headers.
+                // Sample clear padding away from text and dividers; allow JPEG quantization.
+                fun assertSameBackground(expected: Int, actual: Int) {
+                    val channels = listOf(android.graphics.Color.red(expected) to android.graphics.Color.red(actual),
+                        android.graphics.Color.green(expected) to android.graphics.Color.green(actual),
+                        android.graphics.Color.blue(expected) to android.graphics.Color.blue(actual))
+                    assertTrue("New column must match existing navy background",
+                        channels.all { (a,b) -> kotlin.math.abs(a-b) <= 18 })
                 }
                 for (y in listOf(30, bitmap.height - 30)) {
-                    assertTrue(yellow(119, y)); assertTrue(yellow(729, y))
-                    assertFalse(yellow(35, y)); assertFalse(yellow(275, y))
+                    val expected = bitmap.getPixel(35, y)
+                    assertSameBackground(SGReportColors.Secondary.takeIf { y == 30 } ?: SGReportColors.Card, expected)
+                    assertSameBackground(expected, bitmap.getPixel(119, y))
+                    assertSameBackground(expected, bitmap.getPixel(729, y))
+                    assertSameBackground(expected, bitmap.getPixel(275, y))
                 }
             } finally {
                 bitmap.recycle()

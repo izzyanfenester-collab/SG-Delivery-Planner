@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -61,7 +60,6 @@ internal fun schedulePhotoRows(plan: Plan): List<SchedulePhotoRow> =
 private const val PHOTO_WIDTH = 1800
 // Stop | Supplier | Postal Code | Customer Name | Price | Payment Mode | Area | Delivery Start | Delivery End.
 private val photoWidths = intArrayOf(90, 150, 190, 270, 210, 170, 300, 181, 191)
-private fun highlighted902(col: Int) = col == 1 || col == 4
 private const val PHOTO_MARGIN = 24f
 private const val PHOTO_PADDING = 11f
 
@@ -69,7 +67,7 @@ private data class PhotoLine(val layouts: List<StaticLayout>, val height: Float)
 
 private fun photoLayout(text: String, width: Int, header: Boolean, col: Int): StaticLayout {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (highlighted902(col)) Color.BLACK else if (header) SGReportColors.Gold else SGReportColors.White
+        color = if (header) SGReportColors.Gold else SGReportColors.White
         textSize = if (header) 27f else 28f
         typeface = if (header) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
     }
@@ -115,7 +113,6 @@ internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
         val canvas = Canvas(bitmap)
         canvas.drawColor(SGReportColors.Background)
         val background = Paint(Paint.ANTI_ALIAS_FLAG)
-        val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.YELLOW }
         val linesPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = SGReportColors.Divider
             strokeWidth = 1.5f
@@ -130,7 +127,6 @@ internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
             canvas.drawRect(RectF(PHOTO_MARGIN, y, PHOTO_WIDTH - PHOTO_MARGIN, y + row.height), background)
             var x = PHOTO_MARGIN
             row.layouts.forEachIndexed { col, layout ->
-                if (highlighted902(col)) canvas.drawRect(RectF(x, y, x + photoWidths[col], y + row.height), highlight)
                 canvas.save()
                 canvas.translate(x + PHOTO_PADDING, y + (row.height - layout.height) / 2f)
                 layout.draw(canvas)
