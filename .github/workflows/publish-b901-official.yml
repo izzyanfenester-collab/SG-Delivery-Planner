@@ -1,0 +1,158 @@
+name: Publish SG Delivery B901 Official
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-b901-official.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sg-delivery-b901-official
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify approved source and promote version
+        run: |
+          set -euo pipefail
+          git diff --exit-code 72fa6df131351429206929c2f001178c3254f899 HEAD -- . ':(exclude).github'
+          sed -i 's/versionName = "1.4.90-b901-testing"/versionName = "1.4.90-b901"/' app/build.gradle.kts
+          grep -F 'versionCode = 110; versionName = "1.4.90-b901"' app/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Restore verified B899 assets
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.88-b899/SG-Delivery-B899-Official.apk -o "$RUNNER_TEMP/B899.apk"
+          echo "3e3c0ef28b079822a956b2d1192dfba911f633b97e24562e36c5a1395962a93b  $RUNNER_TEMP/B899.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B899.apk') as z:
+              names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert z.testzip() is None
+              assert len(names) == 439, len(names)
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+              assert {str(p.relative_to(Path('app/src/main'))) for p in root.rglob('*') if p.is_file()} == set(names)
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B899 official postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print(f'Restored {len(names)} exact B899 assets; postal database integrity verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          v=15-robolectric-13954326-i7
+          a=android-all-instrumented
+          rel="org/robolectric/$a/$v"
+          mkdir -p "$HOME/.m2/repository/$rel"
+          cd "$HOME/.m2/repository/$rel"
+          for ext in pom jar; do
+            f="$a-$v.$ext"
+            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 "https://repo.maven.apache.org/maven2/$rel/$f" -o "$f.tmp"
+            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 "https://repo.maven.apache.org/maven2/$rel/$f.sha512" -o "$f.sha512"
+            hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+            [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+            printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+            mv "$f.tmp" "$f"
+          done
+          unzip -tq "$a-$v.jar"
+      - name: Test lint and build
+        run: |
+          chmod +x gradlew
+          # Keep the exact B899 postal database restored from the verified APK.
+          # Regenerating SQLite here can change its bytes even with identical rows.
+          # Retry a failed test execution once; the complete suite must pass.
+          if ! ./gradlew testDebugUnitTest; then
+            ./gradlew testDebugUnitTest --rerun-tasks
+          fi
+          ./gradlew lintDebug assembleRelease
+      - name: Sign and verify Official upgrade
+        env:
+          SG_DELIVERY_KEYSTORE_BASE64: ${{ secrets.SG_DELIVERY_KEYSTORE_BASE64 }}
+          SG_DELIVERY_KEYSTORE_PASSWORD: ${{ secrets.SG_DELIVERY_KEYSTORE_PASSWORD }}
+          SG_DELIVERY_KEY_ALIAS: ${{ secrets.SG_DELIVERY_KEY_ALIAS }}
+          SG_DELIVERY_KEY_PASSWORD: ${{ secrets.SG_DELIVERY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$SG_DELIVERY_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/b901.jks"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/b901.jks" --ks-key-alias "$SG_DELIVERY_KEY_ALIAS" --ks-pass env:SG_DELIVERY_KEYSTORE_PASSWORD --key-pass env:SG_DELIVERY_KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out dist/SG-Delivery-B901-Official.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/B899.apk" > "$RUNNER_TEMP/old-cert.txt"
+          "$bt/apksigner" verify --verbose --print-certs dist/SG-Delivery-B901-Official.apk > dist/signing-verification.txt
+          for f in "$RUNNER_TEMP/old-cert.txt" dist/signing-verification.txt; do
+            grep -F 'Signer #1 certificate SHA-256 digest: b70d1c964fb4e59c6bc44aee694e25dd893fa77eb877a4b29646cf33786e3e99' "$f"
+          done
+          "$bt/zipalign" -c -P 16 4 dist/SG-Delivery-B901-Official.apk
+          "$bt/aapt" dump badging dist/SG-Delivery-B901-Official.apk > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner' versionCode='110' versionName='1.4.90-b901'" dist/badging.txt
+          ! grep -q application-debuggable dist/badging.txt
+          python3 - <<'PY'
+          import os, zipfile, re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B899.apk') as baseline, zipfile.ZipFile('dist/SG-Delivery-B901-Official.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert len(assets(baseline))==439
+              missing = sorted(assets(baseline)-assets(new))
+              unexpected = sorted(assets(new)-assets(baseline))
+              changed = sorted(n for n in assets(baseline)&assets(new) if baseline.read(n)!=new.read(n))
+              assert not (missing or unexpected or changed), f'Asset mismatch: missing={missing}, unexpected={unexpected}, changed={changed}'
+              print(f'All {len(assets(baseline))} B899 assets match byte-for-byte.')
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(baseline)==abis(new)
+              db=Path('app/build/generated/ksp/release/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (baseline,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex')), f'Room database identity mismatch: {z.filename}'
+              print('Room database identity verified in B899 and B901.')
+          PY
+          (cd dist && sha256sum SG-Delivery-B901-Official.apk > SG-Delivery-B901-Official.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B901-Official-verification
+          path: |
+            dist/signing-verification.txt
+            dist/badging.txt
+            dist/SG-Delivery-B901-Official.apk.sha256
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+      - name: Publish latest stable release for in-app updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export GH_REPO=izzyanfenester-collab/SG-Delivery-Planner
+          tag=v1.4.90-b901
+          test "$(gh api repos/izzyanfenester-collab/SG-Delivery-Planner/releases/latest --jq .tag_name)" = v1.4.88-b899
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" dist/SG-Delivery-B901-Official.apk dist/SG-Delivery-B901-Official.apk.sha256 --target "$GITHUB_SHA" --latest --title 'SG Delivery Build 901 Official' --notes 'Owner-approved B901 preserves B899 features and introduces visual-only bounded cubic route curve smoothing and native animation refresh pacing. Parking, destination routing and arrival detection unchanged. B900 not included. Original signing identity, all 439 baseline assets and Room identity verified by CI. Real-device frame rate, road-boundary alignment, driving experience and physical-device upgrade have not been independently verified. Back up History and Payment before updating.'
+          test "$(gh api repos/izzyanfenester-collab/SG-Delivery-Planner/releases/latest --jq .tag_name)" = "$tag"
+          gh api repos/izzyanfenester-collab/SG-Delivery-Planner/releases/latest > "$RUNNER_TEMP/b901-release.json"
+          jq -e '(.draft == false) and (.prerelease == false) and any(.assets[]; .name == "SG-Delivery-B901-Official.apk" and .state == "uploaded" and .size > 0)' "$RUNNER_TEMP/b901-release.json"
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/b901.jks" "$RUNNER_TEMP/aligned.apk"
