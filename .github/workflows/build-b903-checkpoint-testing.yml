@@ -68,21 +68,56 @@ jobs:
           cd "$HOME/.m2/repository/$rel"
           for ext in pom jar; do
             f="$a-$v.$ext"
-            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 "https://repo.maven.apache.org/maven2/$rel/$f" -o "$f.tmp"
-            curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 "https://repo.maven.apache.org/maven2/$rel/$f.sha512" -o "$f.sha512"
-            hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
-            [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
-            printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
-            mv "$f.tmp" "$f"
+            # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+            # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+            fetched=false
+            for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              rm -f "$f.tmp" "$f.sha512"
+              echo "Fetching $f and SHA-512 from $base"
+              if curl -fL --retry 2 --retry-all-errors --connect-timeout 20 --max-time 60 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                 curl -fL --retry 2 --retry-all-errors --connect-timeout 20 --max-time 240 "$base/$rel/$f" -o "$f.tmp"; then
+                hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                mv "$f.tmp" "$f"
+                fetched=true
+                break
+              fi
+              echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+            done
+            if [[ "$fetched" != true ]]; then
+              echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+              exit 1
+            fi
           done
           unzip -tq "$a-$v.jar"
       - name: Run full tests lint and build
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          if ! ./gradlew testDebugUnitTest; then
-            ./gradlew testDebugUnitTest --rerun-tasks --stacktrace
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b903-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B903 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          GRADLE
+          # Full unit tests, lint and release compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b903-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b903-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
           fi
-          ./gradlew lintDebug assembleDebug
+          ./gradlew --init-script "$RUNNER_TEMP/b903-central-mirror.init.gradle" lintDebug assembleDebug
       - name: Verify isolated APK and exact B902 compatibility
         run: |
           set -euo pipefail
