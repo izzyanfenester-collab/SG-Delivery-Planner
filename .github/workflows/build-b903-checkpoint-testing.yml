@@ -9,7 +9,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/feature/build-903-checkpoint-testing'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -71,11 +71,11 @@ jobs:
             # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
             # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
             fetched=false
-            for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
               rm -f "$f.tmp" "$f.sha512"
               echo "Fetching $f and SHA-512 from $base"
-              if curl -fL --retry 2 --retry-all-errors --connect-timeout 20 --max-time 60 "$base/$rel/$f.sha512" -o "$f.sha512" &&
-                 curl -fL --retry 2 --retry-all-errors --connect-timeout 20 --max-time 240 "$base/$rel/$f" -o "$f.tmp"; then
+              if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                 curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
                 hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
                 [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
                 printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
