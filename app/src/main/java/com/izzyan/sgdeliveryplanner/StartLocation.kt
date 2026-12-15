@@ -15,25 +15,28 @@ data class StartLocation(
     val displayName: String get() = when (type) {
         "WOODLANDS" -> "Woodlands Checkpoint"
         "WOODLANDS_JB" -> "Woodlands Checkpoint towards JB"
+        "TUAS" -> "Tuas Checkpoint towards Singapore"
+        "TUAS_JB" -> "Tuas Checkpoint towards JB"
         "HOME" -> "Home"
         else -> label.trim().let {
             if ((it.isEmpty() || it == "Custom Location") && address.isNotBlank()) address else it.ifEmpty { "Custom Location" }
         }
     }
+    val isFixedCheckpoint: Boolean get() = type in setOf("WOODLANDS", "WOODLANDS_JB", "TUAS", "TUAS_JB")
     val reportLabel: String get() = if (address.isNotBlank() && address != displayName)
         "$displayName — $address" else displayName
 
     fun isValid(): Boolean = runCatching {
         // Gson can populate nulls from a damaged persisted payload despite Kotlin's types.
         label.trim(); address.trim(); postalCode.trim()
-        type in setOf("WOODLANDS", "WOODLANDS_JB", "CUSTOM", "HOME") &&
+        type in setOf("WOODLANDS", "WOODLANDS_JB", "TUAS", "TUAS_JB", "CUSTOM", "HOME") &&
             latitude.isFinite() && longitude.isFinite() && latitude in -90.0..90.0 && longitude in -180.0..180.0
     }.getOrDefault(false)
 
     fun asPlace(): Place {
         require(isValid()) { "Choose a valid location." }
         return if (type == "WOODLANDS") depot.copy(lat = latitude, lon = longitude) else Place(postalCode, latitude, longitude,
-            displayName, if (type == "HOME") "Home" else "Custom Location", address.ifBlank { displayName })
+            displayName, if (type == "HOME") "Home" else if (type in setOf("TUAS", "TUAS_JB")) "Tuas" else "Custom Location", address.ifBlank { displayName })
     }
 }
 
@@ -47,6 +50,35 @@ val woodlandsStartLocation = StartLocation("WOODLANDS", depot.lat, depot.lon,
 
 // B903 user-provided JB-bound checkpoint, separate from Singapore-bound start.
 val woodlandsEndLocation = StartLocation("WOODLANDS_JB",1.440596,103.768208,"Woodlands Checkpoint towards JB","21 Woodlands Crossing","738203")
+// Fixed user-supplied coordinates; do not resolve a postal code for these checkpoints.
+val tuasStartLocation = StartLocation("TUAS", 1.348375, 103.637221, "Tuas Checkpoint towards Singapore")
+val tuasEndLocation = StartLocation("TUAS_JB", 1.342737, 103.642562, "Tuas Checkpoint towards JB")
+
+internal enum class EndpointChoice904 { WOODLANDS, TUAS, LAST_DELIVERY, SEARCH, COORDINATES }
+internal fun endpointChoices904(end: Boolean): List<EndpointChoice904> =
+    if (end) listOf(EndpointChoice904.WOODLANDS, EndpointChoice904.TUAS, EndpointChoice904.LAST_DELIVERY, EndpointChoice904.SEARCH, EndpointChoice904.COORDINATES)
+    else listOf(EndpointChoice904.WOODLANDS, EndpointChoice904.TUAS, EndpointChoice904.SEARCH, EndpointChoice904.COORDINATES)
+internal fun initialEndpointChoice904(end: Boolean, lastDelivery: Boolean, location: StartLocation?): EndpointChoice904 = when {
+    end && lastDelivery -> EndpointChoice904.LAST_DELIVERY
+    location?.type in setOf("WOODLANDS", "WOODLANDS_JB") -> EndpointChoice904.WOODLANDS
+    location?.type in setOf("TUAS", "TUAS_JB") -> EndpointChoice904.TUAS
+    location?.type == "CUSTOM" && location.postalCode.isNotBlank() -> EndpointChoice904.SEARCH
+    location == null -> EndpointChoice904.WOODLANDS
+    else -> EndpointChoice904.COORDINATES
+}
+internal fun checkpointForChoice904(choice: EndpointChoice904, end: Boolean): StartLocation? = when (choice) {
+    EndpointChoice904.WOODLANDS -> if (end) woodlandsEndLocation else woodlandsStartLocation
+    EndpointChoice904.TUAS -> if (end) tuasEndLocation else tuasStartLocation
+    else -> null
+}
+internal fun endpointChoiceLabel904(choice: EndpointChoice904, end: Boolean): String = when (choice) {
+    EndpointChoice904.WOODLANDS -> if (end) "Woodlands Checkpoint towards JB (Default)" else "Woodlands Checkpoint towards Singapore (Default)"
+    EndpointChoice904.TUAS -> if (end) tuasEndLocation.displayName else tuasStartLocation.displayName
+    EndpointChoice904.LAST_DELIVERY -> "Last Delivery"
+    EndpointChoice904.SEARCH -> "Custom / Search Postal Code"
+    EndpointChoice904.COORDINATES -> "Longitude, Latitude / Home"
+}
+
 fun coordinateLocation(lat:String,lon:String):StartLocation? {
     val a=lat.trim().toDoubleOrNull()?:return null
     val b=lon.trim().toDoubleOrNull()?:return null
@@ -63,6 +95,8 @@ class StartLocationSettings(context: Context) {
     private fun currentDefault(location: StartLocation): StartLocation = when (location.type) {
         "WOODLANDS" -> woodlandsStartLocation
         "WOODLANDS_JB" -> woodlandsEndLocation
+        "TUAS" -> tuasStartLocation
+        "TUAS_JB" -> tuasEndLocation
         else -> location
     }
     fun selected(): StartLocation = read("selected")?.let(::currentDefault) ?: woodlandsStartLocation

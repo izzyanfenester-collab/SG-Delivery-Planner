@@ -81,6 +81,58 @@ class StartLocationAndroidTest {
         assertTrue(StartLocationSettings(app).selectedEnd().useLastDelivery)
     }
 
+    @Test
+    fun b904TuasChoicesAndExactEndpointCoordinates() {
+        assertEquals(listOf("Woodlands Checkpoint towards Singapore (Default)", "Tuas Checkpoint towards Singapore", "Custom / Search Postal Code", "Longitude, Latitude / Home"),
+            endpointChoices904(false).map { endpointChoiceLabel904(it, false) })
+        assertEquals(listOf("Woodlands Checkpoint towards JB (Default)", "Tuas Checkpoint towards JB", "Last Delivery", "Custom / Search Postal Code", "Longitude, Latitude / Home"),
+            endpointChoices904(true).map { endpointChoiceLabel904(it, true) })
+        assertEquals(tuasStartLocation, checkpointForChoice904(EndpointChoice904.TUAS, false))
+        assertEquals(tuasEndLocation, checkpointForChoice904(EndpointChoice904.TUAS, true))
+        assertEquals(1.348375, tuasStartLocation.asPlace().lat, 0.0)
+        assertEquals(103.637221, tuasStartLocation.asPlace().lon, 0.0)
+        assertEquals(1.342737, tuasEndLocation.asPlace().lat, 0.0)
+        assertEquals(103.642562, tuasEndLocation.asPlace().lon, 0.0)
+        assertTrue(tuasStartLocation.isValid() && tuasEndLocation.isValid())
+        assertTrue(tuasStartLocation.isFixedCheckpoint && tuasEndLocation.isFixedCheckpoint)
+        assertNotEquals(tuasStartLocation.type, tuasEndLocation.type)
+        assertNotEquals(roadCacheKey("https://example.com", tuasStartLocation.asPlace(), custom.asPlace()),
+            roadCacheKey("https://example.com", woodlandsStartLocation.asPlace(), custom.asPlace()))
+        assertEquals(EndpointChoice904.TUAS, initialEndpointChoice904(false, false, tuasStartLocation))
+        assertEquals(EndpointChoice904.TUAS, initialEndpointChoice904(true, false, tuasEndLocation))
+        assertEquals(EndpointChoice904.SEARCH, initialEndpointChoice904(true, false, custom))
+        assertEquals(EndpointChoice904.LAST_DELIVERY, initialEndpointChoice904(true, true, null))
+    }
+
+    @Test
+    fun b904SelectionsPersistIndependentlyAndRouteSnapshotsKeepCoordinates() {
+        val settings = StartLocationSettings(app)
+        assertEquals(woodlandsStartLocation, settings.selected())
+        assertEquals(woodlandsEndLocation, settings.selectedEnd().location)
+        for (start in listOf(woodlandsStartLocation, tuasStartLocation, custom)) {
+            settings.select(start)
+            for (end in listOf(woodlandsEndLocation, tuasEndLocation, custom)) {
+                settings.selectEndLocation(end)
+                val reopened = StartLocationSettings(app)
+                assertEquals(start, reopened.selected())
+                assertEquals(EndLocationSelection(false, end), reopened.selectedEnd())
+                val route = plan(start).copy(endLocation = end)
+                val saved = PlanJson.decode(PlanJson.encode(route))
+                assertEquals(start, saved.startLocation)
+                assertEquals(end, saved.endLocation)
+                assertEquals(end.asPlace(), saved.endPlace)
+                assertEquals(end.asPlace(), endNavigationDestination(saved))
+            }
+            settings.selectEndLastDelivery()
+            assertEquals(start, StartLocationSettings(app).selected())
+            assertTrue(StartLocationSettings(app).selectedEnd().useLastDelivery)
+        }
+        val home = settings.saveHome(custom)
+        settings.select(tuasStartLocation)
+        settings.selectEndLocation(tuasEndLocation)
+        assertEquals(home, StartLocationSettings(app).home())
+    }
+
     @Test fun coordinateValidation(){
         assertNotEquals(woodlandsStartLocation.asPlace(),woodlandsEndLocation.asPlace())
         assertFalse(isSupportedCoordinateRegion(requireNotNull(coordinateLocation("51.5","-0.1"))))

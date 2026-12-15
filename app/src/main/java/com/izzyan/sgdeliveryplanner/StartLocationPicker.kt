@@ -130,25 +130,45 @@ fun StartLocationControls(vm: PlannerViewModel) {
 @Composable
 private fun EndpointDialog(vm:PlannerViewModel,end:Boolean,close:()->Unit){
     val initial=if(end) vm.selectedEndLocation.location else vm.selectedStartLocation
-    var choice by remember { mutableStateOf(if(end&&vm.selectedEndLocation.useLastDelivery) 1 else if(initial?.type in setOf("WOODLANDS","WOODLANDS_JB")) 0 else if(!end && initial?.postalCode?.isNotBlank()==true && initial.type=="CUSTOM") 1 else 2) }
+    var choice by remember { mutableStateOf(initialEndpointChoice904(end, vm.selectedEndLocation.useLastDelivery, initial)) }
+    var pendingEndSearch by remember { mutableStateOf<StartLocation?>(null) }
     fun apply(point:StartLocation){if(end)vm.selectEndLocation(point) else vm.selectStartLocation(point);close()}
+    val checkpoint=checkpointForChoice904(choice,end)
     AlertDialog(onDismissRequest=close,containerColor=PremiumNavy,titleContentColor=PremiumGold,textContentColor=Color.White,
         title={Text(if(end)"Choose End Location" else "Choose Start Location")},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            LocationChoice(if(end)"Woodlands Checkpoint towards JB (Default)" else "Woodlands Checkpoint towards Singapore (Default)","",choice==0){choice=0}
-            LocationChoice(if(end)"Last Delivery" else "Custom / Search Postal Code","",choice==1){choice=1}
-            LocationChoice("Longitude, Latitude / Home","",choice==2){choice=2}
-            if(choice==1&&!end) LocationSearchPanel("Search postal code / place"){apply(it)}
-            if(choice==2) CoordinateEndpointCard(vm,initial,::apply)
-        }},confirmButton={if(choice==0||(choice==1&&end))TextButton(onClick={
-            if(choice==1){vm.selectEndLastDelivery();close()}else apply(if(end)woodlandsEndLocation else woodlandsStartLocation)
-        }){Text("Confirm Location",color=PremiumGold)}},dismissButton={TextButton(onClick=close){Text("Close")}})
+            endpointChoices904(end).forEach { option ->
+                LocationChoice(endpointChoiceLabel904(option,end),"",choice==option){
+                    if(choice!=option) pendingEndSearch=null
+                    choice=option
+                }
+            }
+            if(choice==EndpointChoice904.SEARCH) {
+                LocationSearchPanel("Search postal code / place"){ point ->
+                    if(end) pendingEndSearch=point else apply(point)
+                }
+                if(end) pendingEndSearch?.let { point ->
+                    Text("Selected: "+point.displayName,color=PremiumGold)
+                    if(point.address.isNotBlank()) Text(point.address,color=LocationMuted)
+                    if(point.postalCode.isNotBlank()) Text("Singapore "+point.postalCode,color=LocationMuted)
+                }
+            }
+            if(choice==EndpointChoice904.COORDINATES) CoordinateEndpointCard(vm,initial,::apply)
+        }},confirmButton={
+            if(checkpoint!=null || (end && choice==EndpointChoice904.LAST_DELIVERY) || (end && choice==EndpointChoice904.SEARCH && pendingEndSearch!=null)) TextButton(onClick={
+                when {
+                    checkpoint!=null -> apply(checkpoint)
+                    choice==EndpointChoice904.LAST_DELIVERY -> {vm.selectEndLastDelivery();close()}
+                    else -> pendingEndSearch?.let(::apply)
+                }
+            }){Text("Confirm Location",color=PremiumGold)}
+        },dismissButton={TextButton(onClick=close){Text("Close")}})
 }
 @Composable
 private fun CoordinateEndpointCard(vm:PlannerViewModel,initial:StartLocation?,confirm:(StartLocation)->Unit){
     val context=LocalContext.current
-    var lat by remember{mutableStateOf(initial?.takeUnless{it.type.startsWith("WOODLANDS")}?.latitude?.toString().orEmpty())}
-    var lon by remember{mutableStateOf(initial?.takeUnless{it.type.startsWith("WOODLANDS")}?.longitude?.toString().orEmpty())}
+    var lat by remember{mutableStateOf(initial?.takeUnless{it.isFixedCheckpoint}?.latitude?.toString().orEmpty())}
+    var lon by remember{mutableStateOf(initial?.takeUnless{it.isFixedCheckpoint}?.longitude?.toString().orEmpty())}
     var home by remember{mutableStateOf(initial?.type=="HOME")}
     var status by remember{mutableStateOf("")}
     var loading by remember{mutableStateOf(false)}
