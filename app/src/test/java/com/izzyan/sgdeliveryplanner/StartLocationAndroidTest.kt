@@ -51,6 +51,36 @@ class StartLocationAndroidTest {
         Dispatchers.resetMain()
     }
 
+    @Test
+    fun b903ExactDefaultsAndPersistedCheckpointSelections() {
+        val settings = StartLocationSettings(app)
+        val oldStart = woodlandsStartLocation.copy(latitude = 1.4464, longitude = 103.7696)
+        val oldEnd = woodlandsEndLocation.copy(latitude = 1.44652, longitude = 103.76962)
+        assertEquals(1.443183, settings.selected().asPlace().lat, 0.0)
+        assertEquals(103.768385, settings.selected().asPlace().lon, 0.0)
+        assertEquals(1.440596, settings.selectedEnd().location!!.asPlace().lat, 0.0)
+        assertEquals(103.768208, settings.selectedEnd().location!!.asPlace().lon, 0.0)
+        settings.select(oldStart)
+        settings.selectEndLocation(oldEnd)
+        val reopened = StartLocationSettings(app)
+        assertEquals(woodlandsStartLocation, reopened.selected())
+        assertEquals(EndLocationSelection(false, woodlandsEndLocation), reopened.selectedEnd())
+        val historical = PlanJson.decode(PlanJson.encode(plan(oldStart).copy(endLocation = oldEnd)))
+        assertEquals(oldStart, historical.startLocation)
+        assertEquals(1.4464, historical.startLocation.asPlace().lat, 0.0)
+        assertEquals(103.7696, historical.startLocation.asPlace().lon, 0.0)
+        assertEquals(oldEnd, historical.endLocation)
+        assertEquals(1.44652, historical.endPlace.lat, 0.0)
+        assertEquals(103.76962, historical.endPlace.lon, 0.0)
+        val sameCoordinateCustom = custom.copy(latitude = oldStart.latitude, longitude = oldStart.longitude)
+        settings.select(sameCoordinateCustom)
+        settings.selectEndLocation(custom)
+        assertEquals(sameCoordinateCustom, StartLocationSettings(app).selected())
+        assertEquals(custom, StartLocationSettings(app).selectedEnd().location)
+        settings.selectEndLastDelivery()
+        assertTrue(StartLocationSettings(app).selectedEnd().useLastDelivery)
+    }
+
     @Test fun coordinateValidation(){
         assertNotEquals(woodlandsStartLocation.asPlace(),woodlandsEndLocation.asPlace())
         assertFalse(isSupportedCoordinateRegion(requireNotNull(coordinateLocation("51.5","-0.1"))))

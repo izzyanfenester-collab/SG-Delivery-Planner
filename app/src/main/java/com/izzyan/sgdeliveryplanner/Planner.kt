@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
  data class Place(val postal: String, val lat: Double, val lon: Double, val block: String, val area: String, val address: String)
-val depot = Place("738203",1.4464,103.7696,"Woodlands Checkpoint","Woodlands","21 Woodlands Crossing")
+val depot = Place("738203",1.443183,103.768385,"Woodlands Checkpoint","Woodlands","21 Woodlands Crossing")
 data class Input(val valid: List<String>, val invalid: List<String>, val duplicates: Int)
 fun parseInput(raw: String): Input {
  val tokens = raw.trim().split(Regex("[\\s,;]+" )).filter { it.isNotEmpty() }

@@ -32,7 +32,7 @@ data class StartLocation(
 
     fun asPlace(): Place {
         require(isValid()) { "Choose a valid location." }
-        return if (type == "WOODLANDS") depot else Place(postalCode, latitude, longitude,
+        return if (type == "WOODLANDS") depot.copy(lat = latitude, lon = longitude) else Place(postalCode, latitude, longitude,
             displayName, if (type == "HOME") "Home" else "Custom Location", address.ifBlank { displayName })
     }
 }
@@ -45,8 +45,8 @@ data class EndLocationSelection(val useLastDelivery: Boolean = true, val locatio
 val woodlandsStartLocation = StartLocation("WOODLANDS", depot.lat, depot.lon,
     "Woodlands Checkpoint", "21 Woodlands Crossing, Singapore 738203", depot.postal)
 
-// OSM car checkpoint node 7108056564; separate from the historical Singapore-bound depot.
-val woodlandsEndLocation = StartLocation("WOODLANDS_JB",1.44652,103.76962,"Woodlands Checkpoint towards JB","21 Woodlands Crossing","738203")
+// B903 user-provided JB-bound checkpoint, separate from Singapore-bound start.
+val woodlandsEndLocation = StartLocation("WOODLANDS_JB",1.440596,103.768208,"Woodlands Checkpoint towards JB","21 Woodlands Crossing","738203")
 fun coordinateLocation(lat:String,lon:String):StartLocation? {
     val a=lat.trim().toDoubleOrNull()?:return null
     val b=lon.trim().toDoubleOrNull()?:return null
@@ -59,10 +59,16 @@ fun isSupportedCoordinateRegion(point:StartLocation):Boolean =
 class StartLocationSettings(context: Context) {
     private val prefs = context.getSharedPreferences("start_end_locations", Context.MODE_PRIVATE)
     private val gson = Gson()
-    fun selected(): StartLocation = read("selected") ?: woodlandsStartLocation
+    // Only Home selections adopt updated defaults; saved Plan snapshots are untouched.
+    private fun currentDefault(location: StartLocation): StartLocation = when (location.type) {
+        "WOODLANDS" -> woodlandsStartLocation
+        "WOODLANDS_JB" -> woodlandsEndLocation
+        else -> location
+    }
+    fun selected(): StartLocation = read("selected")?.let(::currentDefault) ?: woodlandsStartLocation
     fun home(): StartLocation? = read("home")?.takeIf { it.type == "HOME" }
     fun selectedEnd(): EndLocationSelection = if (!prefs.contains("end_mode")) EndLocationSelection(false,woodlandsEndLocation) else if (prefs.getString("end_mode", "LAST_DELIVERY") == "FIXED") {
-        read("end_selected")?.let { EndLocationSelection(false, it) } ?: EndLocationSelection()
+        read("end_selected")?.let { EndLocationSelection(false, currentDefault(it)) } ?: EndLocationSelection()
     } else EndLocationSelection()
     fun selectEndLastDelivery() {
         if (!prefs.edit().putString("end_mode", "LAST_DELIVERY").commit())
