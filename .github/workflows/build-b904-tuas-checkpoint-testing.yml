@@ -61,36 +61,38 @@ jobs:
       - name: Prepare pinned Robolectric SDK with Maven Central checksums
         run: |
           set -euo pipefail
-          v=15-robolectric-13954326-i7
-          a=android-all-instrumented
-          rel="org/robolectric/$a/$v"
-          mkdir -p "$HOME/.m2/repository/$rel"
-          cd "$HOME/.m2/repository/$rel"
-          for ext in pom jar; do
-            f="$a-$v.$ext"
-            # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
-            # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
-            fetched=false
-            for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
-              rm -f "$f.tmp" "$f.sha512"
-              echo "Fetching $f and SHA-512 from $base"
-              if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
-                 curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
-                hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
-                [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
-                printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
-                mv "$f.tmp" "$f"
-                fetched=true
-                break
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
               fi
-              echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
             done
-            if [[ "$fetched" != true ]]; then
-              echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
-              exit 1
-            fi
+            unzip -tq "$a-$v.jar"
           done
-          unzip -tq "$a-$v.jar"
       - name: Run full tests lint and build
         run: |
           set -euo pipefail
@@ -111,6 +113,13 @@ jobs:
               }
               redirectCentral(settings.pluginManagement.repositories)
               redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
           }
           GRADLE
           # Full unit tests, lint and release compilation remain mandatory.
