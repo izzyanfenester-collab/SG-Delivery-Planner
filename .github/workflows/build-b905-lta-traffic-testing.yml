@@ -1,0 +1,168 @@
+name: Build SG Delivery B905 LTA Traffic TESTING
+on:
+  push:
+    branches: [feature/build-905-lta-traffic-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-905-lta-traffic-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Validate isolated B904-based scope
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 417dfbd19108750bc36c759eab94d6fcee639cb6 HEAD
+          python3 - <<'PY'
+          import subprocess
+          allowed={'app/src/main/java/com/izzyan/sgdeliveryplanner/'+n+'.kt' for n in ('BuiltInNavigationActivity','NavigationMap','LtaTraffic905','LtaTrafficUi905')} | {'app/src/test/java/com/izzyan/sgdeliveryplanner/LtaTraffic905Test.kt','app/build.gradle.kts','.github/workflows/build-b905-lta-traffic-testing.yml'}
+          actual=set(subprocess.check_output(['git','diff','--name-only','417dfbd19108750bc36c759eab94d6fcee639cb6','HEAD'],text=True).splitlines())
+          assert actual==allowed, actual ^ allowed
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Restore verified B904 assets
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.93-b904/SG-Delivery-B904-Official.apk -o "$RUNNER_TEMP/B904.apk"
+          echo "6e742e00bd5252a91258bb9f14a7229db20667ac5c7773f2df9c1fdd87e27e4e  $RUNNER_TEMP/B904.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B904.apk') as z:
+              names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert z.testzip() is None
+              assert len(names) == 439, len(names)
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+              assert {str(p.relative_to(Path('app/src/main'))) for p in root.rglob('*') if p.is_file()} == set(names)
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B904 official postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print(f'Restored {len(names)} exact B904 assets; postal database integrity verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
+              fi
+            done
+            unzip -tq "$a-$v.jar"
+          done
+      - name: Run full tests lint and build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b904-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B904 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
+          }
+          GRADLE
+          # Full unit tests, lint and release compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b904-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b904-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
+          fi
+          ./gradlew --init-script "$RUNNER_TEMP/b904-central-mirror.init.gradle" lintDebug assembleDebug
+      - name: Verify isolated APK and exact B904 compatibility
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='114' versionName='1.4.94-b905-testing'" dist/badging.txt
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B904.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert len(assets(base))==439 and assets(base)==assets(new)
+              assert all(base.read(n)==new.read(n) for n in assets(base))
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(base)==abis(new)
+              db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (base,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          cp "$apk" dist/SG-Delivery-B905-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B905-Testing.apk > SG-Delivery-B905-Testing.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B905-LTA-Traffic-Testing-APK
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B905-verification-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html

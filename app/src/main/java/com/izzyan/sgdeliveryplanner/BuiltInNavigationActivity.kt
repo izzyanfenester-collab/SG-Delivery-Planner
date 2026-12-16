@@ -125,6 +125,10 @@ class BuiltInNavigationActivity : ComponentActivity() {
         var retry by remember { mutableIntStateOf(0) }
         var requestedPermission by remember { mutableStateOf(false) }
         var showCameras by remember { mutableStateOf(false) }
+        var showTrafficOptions by remember { mutableStateOf(false) }
+        var ltaMode by remember(snapshot.sessionKey) { mutableStateOf(LtaMode905.OFF) }
+        var ltaKey by remember(snapshot.sessionKey) { mutableStateOf("") }
+        val ltaTraffic = rememberLtaTraffic905(session,ltaMode,ltaKey)
         var showLocalTrafficConsent by remember { mutableStateOf(false) }
         var showGpsSettings by remember { mutableStateOf(false) }
         val mapAppearanceStore = remember {
@@ -166,7 +170,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
         Scaffold(containerColor = PremiumNavy) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 // Full-screen vector map: UI panels overlay the road view without shrinking it.
-                NavigationMap(session, Modifier.matchParentSize(), permitted, mapAppearance, erp)
+                NavigationMap(session, Modifier.matchParentSize(), permitted, mapAppearance, erp, ltaTraffic)
 
                 Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .onSizeChanged { topPanelHeightPx = it.height }
@@ -178,6 +182,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
                             session.arrived, session.offRoute, session.turnMeters, session.instruction,
                             session.street, navigationScreenWidth)
                     }
+                    LtaTrafficHeader905(ltaTraffic,ltaMode)
                     if (session.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = PremiumGold)
                     session.message?.let { message ->
                         Surface(color = PremiumNavy.copy(alpha = 0.95f), shape = RoundedCornerShape(10.dp)) {
@@ -225,9 +230,8 @@ class BuiltInNavigationActivity : ComponentActivity() {
                     }
                     GpsControl(Icons.Filled.Add, "Zoom +") { session.adjustZoom(0.5) }
                     GpsControl(Icons.Filled.Remove, "Zoom −") { session.adjustZoom(-0.5) }
-                    GpsControl(Icons.Filled.Traffic, "Traffic", session.localTrafficVisible) {
-                        if(session.localTrafficVisible)session.toggleLocalTraffic()
-                        else showLocalTrafficConsent=true
+                    GpsControl(Icons.Filled.Traffic, "Traffic", session.localTrafficVisible || ltaMode != LtaMode905.OFF) {
+                        showTrafficOptions = true
                     }
                     GpsControl(Icons.Filled.Settings, "Settings") { showGpsSettings=true }
                 }
@@ -362,6 +366,21 @@ class BuiltInNavigationActivity : ComponentActivity() {
         }
         ErpInformationCard876(erp)
         if (showCameras) TrafficCameraDialog(session) { showCameras = false }
+        if (showTrafficOptions) LtaTrafficOptions905(ltaMode, session.localTrafficVisible,
+            onDismiss = { showTrafficOptions = false },
+            onMode = { mode, key ->
+                if (mode != LtaMode905.OFF && session.localTrafficVisible) session.toggleLocalTraffic()
+                ltaMode = mode
+                ltaKey = key
+                showTrafficOptions = false
+            },
+            onLocal = {
+                ltaMode = LtaMode905.OFF
+                ltaKey = ""
+                showTrafficOptions = false
+                if (session.localTrafficVisible) session.toggleLocalTraffic()
+                else showLocalTrafficConsent = true
+            })
         if (showLocalTrafficConsent) {
             AlertDialog(
                 onDismissRequest = { showLocalTrafficConsent = false },

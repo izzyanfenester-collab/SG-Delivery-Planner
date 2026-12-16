@@ -41,7 +41,8 @@ internal fun NavigationMap(
     modifier: Modifier,
     locationPermitted: Boolean,
     appearance: NavigationMapAppearance,
-    erp: ErpNavigationState876? = null
+    erp: ErpNavigationState876? = null,
+    ltaTraffic: TrafficScreen905 = TrafficScreen905()
 ) {
     val context = LocalContext.current
     val density = androidx.compose.ui.platform.LocalDensity.current.density
@@ -61,6 +62,8 @@ internal fun NavigationMap(
     var traveledLine by remember { mutableStateOf<Polyline?>(null) }
     val routeProgress = remember { NavigationRouteProgressTracker() }
     val trafficPolylines = remember { mutableListOf<Polyline>() }
+    val ltaPolylines = remember { mutableListOf<Polyline>() }
+    var ltaMarker by remember { mutableStateOf<Marker?>(null) }
     val enforcementMarkers=remember { mutableMapOf<String,Marker>() }
     var enforcementStyleVersion by remember { mutableIntStateOf(0) }
     val markerStyleVersion=remember { intArrayOf(-1) }
@@ -286,6 +289,32 @@ internal fun NavigationMap(
                     .color(color).width(15f))
             }
         }
+    }
+
+    LaunchedEffect(styleReady, ltaTraffic.bands, session.route, routePaintEpoch) {
+        val native = map ?: return@LaunchedEffect
+        ltaPolylines.forEach { runCatching { native.removePolyline(it) } }
+        ltaPolylines.clear()
+        if (!styleReady) return@LaunchedEffect
+        for (band in ltaTraffic.bands) {
+            val color = when (band.band) {
+                1, 2 -> android.graphics.Color.rgb(239,68,68)
+                3, 4, 5 -> android.graphics.Color.rgb(250,204,21)
+                else -> android.graphics.Color.rgb(34,197,94)
+            }
+            ltaPolylines += native.addPolyline(PolylineOptions()
+                .add(LatLng(band.from.lat, band.from.lon))
+                .add(LatLng(band.to.lat, band.to.lon)).color(color).width(8f))
+        }
+    }
+    LaunchedEffect(styleReady, ltaTraffic.alert?.incident, routePaintEpoch) {
+        val native = map ?: return@LaunchedEffect
+        ltaMarker?.let { runCatching { native.removeMarker(it) } }
+        ltaMarker = null
+        val incident = ltaTraffic.alert?.incident ?: return@LaunchedEffect
+        if (styleReady) ltaMarker = native.addMarker(MarkerOptions()
+            .position(LatLng(incident.at.lat,incident.at.lon))
+            .title(incident.type).snippet(incident.message))
     }
 
     // B865 camera markers are a separate annotation layer, independent of the
