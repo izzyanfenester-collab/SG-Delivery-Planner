@@ -128,7 +128,11 @@ class BuiltInNavigationActivity : ComponentActivity() {
         var showTrafficOptions by remember { mutableStateOf(false) }
         var ltaMode by remember(snapshot.sessionKey) { mutableStateOf(LtaMode905.OFF) }
         var ltaKey by remember(snapshot.sessionKey) { mutableStateOf("") }
-        val ltaTraffic = rememberLtaTraffic905(session,ltaMode,ltaKey)
+        var showTomTomOptions by remember { mutableStateOf(false) }
+        val originalTraffic = rememberLtaTraffic905(session,
+            if(ltaMode == LtaMode905.TOMTOM) LtaMode905.OFF else ltaMode,ltaKey)
+        val tomTomTraffic = rememberTomTomTraffic906(session,ltaMode,ltaKey)
+        val ltaTraffic = if (ltaMode == LtaMode905.TOMTOM) tomTomTraffic else originalTraffic
         var showLocalTrafficConsent by remember { mutableStateOf(false) }
         var showGpsSettings by remember { mutableStateOf(false) }
         val mapAppearanceStore = remember {
@@ -374,12 +378,20 @@ class BuiltInNavigationActivity : ComponentActivity() {
                 ltaKey = key
                 showTrafficOptions = false
             },
+            onTomTom = { showTrafficOptions = false; showTomTomOptions = true },
             onLocal = {
                 ltaMode = LtaMode905.OFF
                 ltaKey = ""
                 showTrafficOptions = false
                 if (session.localTrafficVisible) session.toggleLocalTraffic()
                 else showLocalTrafficConsent = true
+            })
+        if (showTomTomOptions) TomTomOptions906(onDismiss = { showTomTomOptions = false },
+            onEnable = { key ->
+                if (session.localTrafficVisible) session.toggleLocalTraffic()
+                ltaMode = LtaMode905.TOMTOM
+                ltaKey = key
+                showTomTomOptions = false
             })
         if (showLocalTrafficConsent) {
             AlertDialog(

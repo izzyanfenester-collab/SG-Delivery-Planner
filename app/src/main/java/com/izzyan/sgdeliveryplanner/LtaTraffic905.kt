@@ -9,7 +9,7 @@ import kotlin.math.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal enum class LtaMode905 { OFF, DEMO, LIVE }
+internal enum class LtaMode905 { OFF, DEMO, LIVE, TOMTOM }
 internal data class LtaSpeed905(val from: GpsPoint, val to: GpsPoint, val band: Int)
 internal data class LtaIncident905(val at: GpsPoint, val type: String, val message: String)
 internal data class LtaBand905(val from: GpsPoint, val to: GpsPoint, val band: Int)
