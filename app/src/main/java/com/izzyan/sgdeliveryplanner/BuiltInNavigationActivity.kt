@@ -780,6 +780,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         val at=SystemClock.elapsedRealtime()
         val phrase=VoicePhrase("overspeed-878-$segment-$at",VoicePriority.CAMERA,
             listOf(VoicePart("overspeed_warning","Verified road overspeed warning")))
+        if (voiceConflict(phrase)) return
         val accepted=voiceAudio.play(phrase,stillRelevant={
             active && !arrived && !offRoute && !muted && cameraPreferences.overspeed &&
                 cameraPreferences.verifiedOverspeedVoice && overspeedState878.confirmed &&
@@ -936,6 +937,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             }
             logCameraApproach872(approach,fix,planned,"GENERATED","threshold-or-first-observation")
             val deferred=CameraVoicePriority872.deferredReason(turnMeters,voiceAudio.activePriority,cameraManeuverType)
+                ?: if (voiceConflict(planned.phrase)) "maneuver-audio-due" else null
             if(deferred!=null) {
                 reason="DEFERRED: $deferred; retry next GPS fix while still ahead"
                 logCameraApproach872(approach,fix,planned,"DEFERRED",deferred)
@@ -1086,13 +1088,14 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     private val main = android.os.Handler(Looper.getMainLooper())
     private var active = false
     private val voiceAudio = NavigationVoiceAudio(context)
-    private val pandaGate = PandaVoiceGate()
+    private val voiceTiming = WholeDistanceVoiceScheduler()
+    private var voiceTimer: Runnable? = null
+    private var voiceFixValid = false
     var voiceVolume by mutableStateOf(gpsModePreferences.voiceVolume()); private set
     val pandaAvailable get() = voiceAudio.pack.available
     val previewingVoice get() = voiceAudio.previewing
     private var gpsWasLost=false
     private var startAnnounced=false
-    private var approachAnnounced=false
     private var unavailableAnnounced=false
     fun changeVoiceVolume(value:Float) {
         voiceVolume=value.coerceIn(0f,1f);gpsModePreferences.setVoiceVolume(voiceVolume)
@@ -1117,7 +1120,11 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     init {
         CameraSafetyUpdateScheduler.schedule(context)
         RoadSpeedUpdateScheduler875.schedule(context)
-        sdk.addProgressChangeListener { _, p -> main.post { if (active && !arrived && !offRoute && p.directionsRoute == route) updateProgress(p) } }
+        sdk.addProgressChangeListener { snapped, p ->
+            main.post {
+                if (active && !arrived && !offRoute && p.directionsRoute == route) updateProgress(p, snapped)
+            }
+        }
         voiceAudio.setVolume(voiceVolume)
     }
 
@@ -1132,7 +1139,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         overspeedVisualState879=overspeedVisualMonitor879.state
         overspeedMonitor878.reset()
         overspeedState878=OverspeedState878()
-        active = true; scope = this; startAnnounced=false; adaptiveEta.reset(); arrival = ArrivalDetector(); reroute.resetDrift(); instantDetector.reset(); requestGate.clear(); pandaGate.reset(); gpsSanityFilter.reset()
+        active = true; scope = this; startAnnounced=false; adaptiveEta.reset(); arrival = ArrivalDetector(); reroute.resetDrift(); instantDetector.reset(); requestGate.clear(); invalidateVoice(); gpsSanityFilter.reset()
         try {
             launch {
                 while(isActive){
@@ -1161,7 +1168,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                         message = "GPS signal unavailable. Enable location and move to an open area."
                         reroute.resetDrift(); instantDetector.reset(); arrival = ArrivalDetector(); adaptiveEta.reset(); remainingSeconds = baseRemainingSeconds
                         if(!gpsWasLost) {
-                            gpsWasLost=true; voiceAudio.stop()
+                            gpsWasLost=true; invalidateVoice(rejectFix = true); voiceAudio.stop()
                             pandaStatus("gps_lost","GPS signal lost. Keep following road signs.")
                         }
                     }
@@ -1171,6 +1178,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 val now = SystemClock.elapsedRealtime()
                 if (!GpsPoint(fix.latitude, fix.longitude).valid() || now - fix.elapsedRealtimeNanos / 1_000_000 > 15_000 || !fix.hasAccuracy() || !fix.accuracy.isFinite() || fix.accuracy < 0 || fix.accuracy > 50) {
                     clearVisualGuidance885()
+                    invalidateVoice(rejectFix = true)
                     clearRoadSpeed875("GPS accuracy or timestamp invalid; check signs")
                     message = "GPS accuracy is low. Waiting for a precise location…"
                     reroute.resetDrift(); instantDetector.reset(); arrival = ArrivalDetector(); return@collect
@@ -1183,10 +1191,13 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                         fix.accuracy, fix.speed.takeIf { fix.hasSpeed() }))) {
                     clearVisualGuidance885()
                     message = "GPS position jump ignored. Checking the next fix…"
+                    invalidateVoice(rejectFix = true)
                     clearRoadSpeed875("GPS jump rejected; check signs")
                     return@collect
                 }
                 lastFix = now; location = fix
+                voiceFixValid = fix.accuracy in 0.1f..20f && now - fix.elapsedRealtimeNanos / 1_000_000L in 0..1_800L
+                if (!voiceFixValid) invalidateVoice()
                 updateOverspeedVisual879(fix)
                 scanCameraSafety(fix,now)
                 updateRoadSpeed875(fix)
@@ -1214,7 +1225,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 }
                 if (!offRoute && arrival.update(navigationDistance(point, GpsPoint(destination.lat, destination.lon)), fix.accuracy, remainingMeters)) {
                     arrived = true; clearVisualGuidance885(); instruction = "Arrived"; remainingMeters = 0.0; baseRemainingSeconds = 0.0; remainingSeconds = 0.0
-                    requestJob?.cancel(); sdk.stopNavigation(); voiceAudio.stop()
+                    requestJob?.cancel(); sdk.stopNavigation(); invalidateVoice(); voiceAudio.stop()
                     pandaStatus("arrived","You have arrived at the destination.",VoicePriority.CRITICAL)
                     return@collect
                 }
@@ -1227,7 +1238,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                         if (!offRoute) {
                             offRoute = true; arrival = ArrivalDetector()
                             instruction = "Recalculating route…"; street = null; turnMeters = null
-                            panelCue = NavigationPanelCue(); clearVisualGuidance885(); voiceAudio.stop(); pandaGate.reset()
+                            panelCue = NavigationPanelCue(); clearVisualGuidance885(); invalidateVoice(); voiceAudio.stop()
                             // Start playback asynchronously; the routing coroutine never waits for it.
                             val statusClip=if(decision.reason=="missed-junction") "wrong_turn" else "rerouting"
                             // Dispatch the routing request in this GPS callback before
@@ -1254,7 +1265,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { message = "GPS or destination unavailable. Please retry." }
-        finally { clearVisualGuidance885(); active = false; roadSpeedLookup875?.cancel();roadSpeedStore875.close();requestGate.clear(); requestJob?.cancel(); requestJob = null; loading = false; sdk.stopNavigation(); voiceAudio.stop(); scope = null }
+        finally { clearVisualGuidance885(); active = false; roadSpeedLookup875?.cancel();roadSpeedStore875.close();requestGate.clear(); requestJob?.cancel(); requestJob = null; loading = false; sdk.stopNavigation(); invalidateVoice(); voiceAudio.stop(); scope = null }
     }
 
     private fun requestRoute(fix: RerouteFix, decision: RerouteDecision? = null) {
@@ -1264,6 +1275,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         // Invalidate before cancelling; an old coroutine's finally must not
         // clear the newer request's loading state or apply its route/signs.
         clearVisualGuidance885()
+        invalidateVoice()
         val id=requestGate.begin(fix)
         requestJob?.cancel()
         upcomingEnforcementCamera=null
@@ -1312,29 +1324,23 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 adaptiveEta.reset(); baseRemainingSeconds=newRoute.duration
                 remainingMeters=newRoute.distance; remainingSeconds=newRoute.duration
                 instantDetector.reset(); reroute.succeeded(); offRoute=false; message=null
-                pandaGate.reset(); voiceAudio.stop()
-                unavailableAnnounced=false; approachAnnounced=false
+                cancelVoiceTimer()
+                voiceTiming.resetRoute()
+                voiceAudio.stop()
+                unavailableAnnounced=false
                 latencyRoute=newRoute; route=newRoute
                 updateVisualGuidance885(newRoute,cameraManeuverIndex,turnMeters)
                 sdk.startNavigation(newRoute)
-                // Publish the first actual new maneuver immediately, not after the next GPS tick.
-                if(trace!=null) {
+                if (trace != null) {
                     trace.applied=SystemClock.elapsedRealtime(); recordLatency("route-applied",trace.applied,trace)
-                    // Announce the real first maneuver once, even when it is farther than
-                    // the regular 300m voice cue range. Subsequent SDK cues still apply.
-                    run {
-                        // The new direction always wins over wrong-turn/status audio.
-                        announcePanda(if(steps.size>1) 1 else 0,next.maneuver.type?.toString(),
-                            next.maneuver.modifier?.toString(),next.name,instruction,
-                            turnMeters?:0.0, panelCue, force=true,
-                            following=steps.getOrNull(2)?.let { PandaFollowing(it.maneuver.type?.toString(),it.maneuver.modifier?.toString(),it.maneuver.instruction) },
-                            nextLength=next.distance,newRouteReady=true)
-                    }
-                } else if(!startAnnounced) {
+                } else if (!startAnnounced) {
                     startAnnounced=true
-                    if((turnMeters?:0.0)>30)
+                    if ((turnMeters ?: 0.0) > 50)
                         pandaStatus("start_navigation","Start navigation.",VoicePriority.CHARACTER)
                 }
+                // Re-submit the most recent fix immediately. The SDK projects it onto
+                // the new route, so even the first short step uses current progress
+                // instead of the original, potentially stale request's full length.
                 location?.let { currentFix ->
                     feed.updates.tryEmit(org.maplibre.navigation.core.location.Location(
                         latitude=currentFix.latitude,longitude=currentFix.longitude,accuracyMeters=currentFix.accuracy,
@@ -1354,7 +1360,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         }
     }
 
-    private fun updateProgress(p: RouteProgress) {
+    private fun updateProgress(p: RouteProgress, snapped: org.maplibre.navigation.core.location.Location) {
         remainingMeters = p.distanceRemaining.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
         baseRemainingSeconds = p.durationRemaining.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
         remainingSeconds = adaptiveEta.remainingSeconds(baseRemainingSeconds!!, remainingMeters!!, SystemClock.elapsedRealtime())
@@ -1380,53 +1386,104 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             if (current.nextStep != null) routeSignMetadata.getOrNull(p.stepIndex) else null
         )
         updateVisualGuidance885(p.directionsRoute,nextIndex,turnMeters)
-        if (SystemClock.elapsedRealtime() - lastFix < 15_000 && !muted) {
-            run {
-                val steps=p.directionsRoute.legs.single().steps
-                val following=steps.getOrNull(nextIndex+1)?.let {
-                    PandaFollowing(it.maneuver.type?.toString(),it.maneuver.modifier?.toString(),it.maneuver.instruction)
-                }
-                val due=current.step.voiceInstructions?.any {
-                    turnMeters!!<=it.distanceAlongGeometry+5 && !it.announcement.isNullOrBlank()
-                }==true
-                if(!approachAnnounced && (remainingMeters?:Double.MAX_VALUE) in 35.0..100.0 &&
-                    panelCue.sign==NavigationSign.ARRIVE) {
-                    approachAnnounced=true
-                    pandaStatus("approaching_destination","Approaching destination.",VoicePriority.CHARACTER)
-                }
-                announcePanda(nextIndex,next.maneuver.type?.toString(),next.maneuver.modifier?.toString(),
-                    next.name,instruction,turnMeters?:0.0,panelCue,force=false,following=following,
-                    nextLength=next.distance,sdkDue=due)
-            }
+        if (muted || !voiceFixValid || snapped.timeMilliseconds != location?.time) return
+        val raw = latestReliableFix ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (current.nextStep == null || p.currentStepPoints.size < 2) {
+            invalidateVoice()
+            return
         }
+        val sign = routeSignMetadata.getOrNull(nextIndex)
+        // SDK snap distance and heading are confidence checks only. The trigger
+        // uses the path length remaining on this step, never the chord to the turn.
+        val headingError = raw.bearing?.let { heading ->
+            snapped.bearing?.let { NavigationRoadMatcher.angleDifference(heading, it).toDouble() }
+        }
+        val progress = VoiceProgress(nextIndex, p.stepDistanceRemaining, raw.timeMs,
+            raw.speed?.toDouble() ?: voiceTiming.estimateSpeed(nextIndex, p.stepDistanceRemaining, raw.timeMs),
+            raw.accuracy.toDouble(), navigationDistance(raw.point, GpsPoint(snapped.latitude, snapped.longitude)),
+            headingError)
+        scheduleVoice(progress, now, sign?.type ?: next.maneuver.type?.toString(),
+            sign?.modifier ?: next.maneuver.modifier?.toString(), panelCue, instruction)
     }
     fun toggleMute() = setSoundEnabled(muted)
     fun setSoundEnabled(enabled: Boolean) {
         if (muted == !enabled) return
         muted = !enabled
         gpsModePreferences.setSoundEnabled(enabled)
-        if (muted) voiceAudio.stop() else { pandaGate.reset() }
+        if (muted) { invalidateVoice(); voiceAudio.stop() }
     }
     private fun pandaStatus(id:String,fallback:String,priority:VoicePriority=VoicePriority.STATUS) {
         if(active && !muted)
             voiceAudio.play(VoicePhrase(id,priority,listOf(VoicePart(id,fallback))))
     }
-    private fun announcePanda(index:Int,type:String?,modifier:String?,road:String?,text:String,distance:Double,
-        cue:NavigationPanelCue,force:Boolean,following:PandaFollowing?,nextLength:Double,sdkDue:Boolean=true,
-        newRouteReady:Boolean=false) {
-        if(!active || muted || offRoute || !distance.isFinite()) return
-        val speed=location?.speed?.takeIf{location?.hasSpeed()==true}?:0f
-        voiceAudio.stopObsoleteManeuver(index)
-        val previous=pandaGate.previousDistance(index,distance)
-        val phrase=PandaVoiceMapper.maneuver(type,modifier,text,road,cue,distance,speed,following,nextLength,previous,force)
-        if(phrase.key=="missing-audio" || (cue.roundaboutExit?:0)>10)
-            android.util.Log.w("SGPanda857","missing coverage type=$type modifier=$modifier distance=$distance exit=${cue.roundaboutExit}; visual guidance; legacy voice disabled")
-        if(pandaGate.eligible(index,phrase,distance)) {
-            android.util.Log.d("SGPanda857","navigation step=$index type=$type modifier=$modifier distance=$distance clip=${phrase.parts.firstOrNull()?.clip}")
-            if(voiceAudio.play(phrase.copy(key="step-$index-${phrase.key}"))) pandaGate.mark(index,phrase,distance)
+    private fun cancelVoiceTimer() {
+        voiceTimer?.let { main.removeCallbacks(it) }
+        voiceTimer = null
+    }
+
+    private fun invalidateVoice(rejectFix: Boolean = false) {
+        if (rejectFix) voiceFixValid = false
+        cancelVoiceTimer()
+        voiceTiming.invalidate()
+        if (voiceAudio.activePhraseKey?.startsWith("step-") == true)
+            voiceAudio.stop("obsolete-maneuver")
+    }
+
+    private fun scheduleVoice(progress: VoiceProgress, now: Long, type: String?, modifier: String?,
+                              cue: NavigationPanelCue, text: String) {
+        cancelVoiceTimer()
+        if (!voiceTiming.observe(progress, now)) {
+            invalidateVoice(rejectFix = true)
+            return
+        }
+        voiceAudio.stopObsoleteManeuver(progress.step)
+        voiceTiming.pending?.let { prior ->
+            if (!voiceTiming.canStart(prior, now)) {
+                voiceTiming.cancel(prior)
+                if (voiceAudio.activePhraseKey?.startsWith("step-") == true)
+                    voiceAudio.stop("maneuver-window-expired")
+            }
+        }
+        val request = voiceTiming.plan(now) ?: return
+        val routeAtRequest = route
+        val phrase = PandaVoiceMapper.guidance(type, modifier, text, cue, request.stage) ?: return
+        val stepPhrase = phrase.copy(key="step-${progress.step}-${phrase.key}")
+        fun current() = active && !muted && !offRoute && !arrived && voiceFixValid &&
+            route === routeAtRequest && cameraManeuverIndex == progress.step
+        val timer = Runnable {
+            voiceTimer = null
+            val requested = SystemClock.elapsedRealtime()
+            if (!current() || latestReliableFix?.timeMs != progress.fixMs ||
+                !voiceTiming.reserve(request, requested)) return@Runnable
+            val accepted = voiceAudio.play(stepPhrase, stillRelevant = {
+                current() && voiceTiming.canStart(request, SystemClock.elapsedRealtime())
+            }) { event ->
+                if (event.state == PandaPlaybackState866.STARTED) {
+                    val latency = event.elapsedMs - requested
+                    val estimate = voiceTiming.started(request, event.elapsedMs, latency)
+                    android.util.Log.i("SGVoice905", "STARTED step=${progress.step} type=$type modifier=$modifier " +
+                        "targetM=${request.stage.metres} sdkRemainingM=$turnMeters estimatedStartM=$estimate " +
+                        "latencyMs=$latency fixAgeMs=${event.elapsedMs - (latestReliableFix?.timeMs ?: event.elapsedMs)}")
+                } else voiceTiming.cancel(request)
+            }
+            if (!accepted) voiceTiming.cancel(request)
+        }
+        val wait = request.requestAtMs - SystemClock.elapsedRealtime()
+        if (wait <= 0L) timer.run() else {
+            voiceTimer = timer
+            main.postDelayed(timer, wait)
         }
     }
-    override fun close() { clearVisualGuidance885();active=false;requestJob?.cancel();sdk.onDestroy();voiceAudio.close();cameraStore.close() }
+
+    private fun voiceConflict(phrase: VoicePhrase): Boolean {
+        val seconds = phrase.parts.sumOf {
+            (voiceAudio.cameraPack.clips[it.clip] ?: voiceAudio.pack.clips[it.clip])?.seconds ?: 0.0
+        } + 0.065 * (phrase.parts.size - 1)
+        return voiceTiming.conflicts(SystemClock.elapsedRealtime(), seconds)
+    }
+
+    override fun close() { clearVisualGuidance885();active=false;invalidateVoice();requestJob?.cancel();sdk.onDestroy();voiceAudio.close();cameraStore.close() }
 }
 
 @SuppressLint("MissingPermission") // Called only after fine-location runtime permission is granted.
