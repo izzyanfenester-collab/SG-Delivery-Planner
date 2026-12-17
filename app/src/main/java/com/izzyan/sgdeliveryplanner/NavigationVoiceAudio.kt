@@ -186,7 +186,7 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
                     val parts=phrase.parts.map { part ->
                         if(Thread.currentThread().isInterrupted)throw InterruptedException()
                         app.assets.open("${if(part.clip in cameraPack.clips)PANDA_CAMERA_ROOT else PANDA_ASSET_ROOT}/audio_pcm/${part.clip}.pcm")
-                            .use{it.readBytes()}
+                            .use{part.segment.read(it.readBytes())}
                     }
                     created.outputStream().use{PandaWav.write(it,parts)}
                 }
@@ -203,7 +203,7 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
                             if(token==generation && player===media) {
                                 try {
                                     if(stillRelevant?.invoke()==false) {
-                                        stop("camera-no-longer-relevant-before-start")
+                                        stop("no-longer-relevant-before-start")
                                         return@setOnPreparedListener
                                     }
                                     if(manager.getStreamVolume(AudioManager.STREAM_MUSIC)<=0) {

@@ -14,8 +14,9 @@ class PandaVoice857Test {
   assertEquals(listOf("turn_right_800m"),parts(800))
   // No misleading "eight one hundred metres" from number_100 clip.
   assertTrue(parts(800,"keep","left",NavigationPanelCue(NavigationSign.KEEP_LEFT)).isEmpty())
-  assertEquals(listOf("word_in","number_100","unit_metres","keep_left"),
-      parts(100,"keep","left",NavigationPanelCue(NavigationSign.KEEP_LEFT)))
+  assertTrue(parts(100,"keep","left",NavigationPanelCue(NavigationSign.KEEP_LEFT)).isEmpty())
+  assertTrue(parts(100).isEmpty())
+  assertTrue(parts(50).isEmpty())
   assertEquals(listOf("distance_in_900m","keep_left"),
       parts(900,"keep","left",NavigationPanelCue(NavigationSign.KEEP_LEFT)))
   assertEquals(listOf("turn_right_200m"),parts(200))
@@ -26,8 +27,9 @@ class PandaVoice857Test {
  }
  @Test fun roundaboutAndThreshold(){
   assertEquals(listOf("roundabout_exit_7"),parts(0,"roundabout","right",NavigationPanelCue(NavigationSign.ROUNDABOUT,roundaboutExit=7)))
-  val phrase=PandaVoiceMapper.maneuver("turn","right","Turn right",null,NavigationPanelCue(NavigationSign.TURN_RIGHT),2980.0,25f,previousDistance=3010.0)
-  assertEquals(listOf("distance_in_3km","turn_right"),phrase.parts.map{it.clip})
+  val phrase=requireNotNull(PandaVoiceMapper.guidance("turn","right","Turn right",
+      NavigationPanelCue(NavigationSign.TURN_RIGHT),VoiceStage.ADVANCE))
+  assertEquals(listOf("turn_right_200m"),phrase.parts.map{it.clip})
   assertEquals(VoicePriority.ADVANCE,phrase.priority)
  }
  @Test fun wavCompositionAndUnsupportedExit(){
@@ -43,16 +45,10 @@ class PandaVoice857Test {
   assertEquals(listOf("follow_woodlands"),PandaVoiceMapper.composeAtDistance("notification",null,"Follow the signs towards Woodlands Checkpoint",null,NavigationPanelCue(),0))
   assertEquals(listOf("distance_in_3km","turn_right","word_onto","road_pie"),PandaVoiceMapper.composeAtDistance("turn","right","Turn right onto PIE","PIE",NavigationPanelCue(NavigationSign.TURN_RIGHT),3000))
  }
- @Test fun stagedAnnouncementsReserveNearCue(){
-  val gate=PandaVoiceGate()
-  val cue=NavigationPanelCue(NavigationSign.TURN_RIGHT)
-  fun phrase(m:Double,prev:Double?=null)=PandaVoiceMapper.maneuver("turn","right","Turn right",null,cue,m,25f,previousDistance=prev)
-  val first=phrase(3000.0); assertTrue(gate.eligible(1,first,3000.0)); gate.mark(1,first,3000.0)
-  assertFalse(gate.eligible(1,first,2990.0))
-  val middle=phrase(990.0,1010.0);assertTrue(gate.eligible(1,middle,990.0));gate.mark(1,middle,990.0)
-  val near=phrase(195.0,205.0);assertTrue(gate.eligible(1,near,195.0));gate.mark(1,near,195.0)
-  val now=phrase(15.0,35.0);assertTrue(gate.eligible(1,now,15.0));gate.mark(1,now,15.0)
-  assertFalse(gate.eligible(1,now,12.0))
-  gate.reset();assertTrue(gate.eligible(1,first,3000.0))
+ @Test fun finalInstructionDoesNotSpeakDistanceRoadOrNextJunction(){
+  val final=requireNotNull(PandaVoiceMapper.guidance("turn","right","Turn right onto PIE",
+      NavigationPanelCue(NavigationSign.TURN_RIGHT),VoiceStage.FINAL))
+  assertEquals(VoicePriority.CRITICAL,final.priority)
+  assertEquals(listOf("turn_right"),final.parts.map{it.clip})
  }
 }

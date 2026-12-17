@@ -4,9 +4,8 @@ import java.util.Locale
 
 internal enum class NavigationVoice(val label:String) { PANDA("Panda Warrior V2 – English") }
 internal enum class VoicePriority(val rank:Int) { PREVIEW(0), CHARACTER(1), STATUS(2), CAMERA(3), ADVANCE(4), CRITICAL(5) }
-internal data class VoicePart(val clip:String,val description:String)
+internal data class VoicePart(val clip:String, val description:String, val segment:PandaSegment = PandaSegment.FULL)
 internal data class VoicePhrase(val key:String,val priority:VoicePriority,val parts:List<VoicePart>)
-internal data class PandaFollowing(val type:String?,val modifier:String?,val text:String?)
 internal object PandaVoiceMapper {
     private fun norm(s:String?)=s.orEmpty().lowercase(Locale.ROOT).replace('_',' ').replace('-',' ').trim()
     private fun base(type:String?,modifier:String?,cue:NavigationPanelCue):String? {
@@ -27,8 +26,9 @@ internal object PandaVoiceMapper {
             NavigationSign.UTURN->"u_turn"
             else->null
         }
+        if(cue.sign == NavigationSign.UTURN) return "u_turn"
         if(t.isBlank()) return fromSign()
-        if(t in setOf("on ramp","ramp","enter motorway","enter highway")) return fromSign()
+        if(t in setOf("on ramp","ramp","enter motorway","enter highway","slip road","sliproad")) return fromSign() ?: "merge"
         if(m.isBlank() && t in setOf("turn","continue","new name","end of road","notification")) return fromSign()
         if("roundabout" in t || "rotary" in t) return cue.roundaboutExit?.let { if(it in 1..10) "roundabout_exit_$it" else "roundabout" }
             ?: if(cue.roundaboutExit==null && t in setOf("roundabout","rotary","roundabout turn")) "roundabout" else null
@@ -44,7 +44,7 @@ internal object PandaVoiceMapper {
             "left"->"turn_left";"right"->"turn_right";"slight left"->"slight_left";"slight right"->"slight_right"
             "sharp left"->"sharp_left";"sharp right"->"sharp_right";"straight"->"continue_straight"
             else->if(t=="depart" || t=="continue") "continue_straight" else null}
-        return null
+        return fromSign()
     }
     private val standalone = setOf(10,20,30,40,60,70,80,90,150,250,400,600,700,900,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000,15000,20000,25000,30000,40000,50000)
     private fun numeric(n:Int):List<String> = when {
@@ -73,7 +73,7 @@ internal object PandaVoiceMapper {
         // Other hundred-metre marks are provided by combined direction clips
         // (e.g. turn_right_800m, exit_left_500m) or independent
         // distance_in_*m recordings already present in the original pack.
-        if(m==100) return listOf("word_in","number_100","unit_metres")
+        if(m==100 || m==50) return emptyList()
         if(m in 200..900 && m%100==0) return emptyList()
         val numbers=numeric(m)
         return if(numbers.isNotEmpty() && m!=1) listOf("word_in")+numbers+listOf("unit_metres")
@@ -82,7 +82,7 @@ internal object PandaVoiceMapper {
     private fun full(base:String,m:Int):String? {
         val suffix=if(m>=1000 && m%1000==0) "${m/1000}km" else "${m}m"
         return when {
-            base in setOf("turn_left","turn_right") && m in setOf(50,100,200,300,500,800,1000,2000)->"${base}_$suffix"
+            base in setOf("turn_left","turn_right") && m in setOf(200,300,500,800,1000,2000)->"${base}_$suffix"
             base in setOf("exit_left","exit_right") && m in setOf(200,500,1000)->"${base}_$suffix"
             base in setOf("keep_left","keep_right","u_turn") && m==200->"${base}_200m"
             base=="continue_straight" && m in setOf(1000,2000)->"continue_$suffix"
@@ -100,6 +100,7 @@ internal object PandaVoiceMapper {
         return mapOf("pie" to "pie","pan island expressway" to "pie","bke" to "bke","bukit timah expressway" to "bke","kje" to "kje","kranji expressway" to "kje","sle" to "sle","seletar expressway" to "sle","tpe" to "tpe","tampines expressway" to "tpe","cte" to "cte","central expressway" to "cte","ecp" to "ecp","east coast parkway" to "ecp","aye" to "aye","ayer rajah expressway" to "aye","kpe" to "kpe","kallang paya lebar expressway" to "kpe","mce" to "mce","marina coastal expressway" to "mce")[key]?.let{"road_$it"}
     }
     fun composeAtDistance(type:String?,modifier:String?,instruction:String,road:String?,cue:NavigationPanelCue,metres:Int):List<String> {
+        if(metres==100 || metres==50) return emptyList()
         val t=norm(type)
         val b=base(type,modifier,cue)
         val text=norm(instruction)
@@ -133,45 +134,96 @@ internal object PandaVoiceMapper {
         if(prefix.isEmpty())return emptyList()
         return prefix+command+roadTail
     }
-    fun maneuver(type:String?,modifier:String?,instruction:String,road:String?,cue:NavigationPanelCue,
-        meters:Double,speed:Float,following:PandaFollowing?=null,nextLength:Double=Double.MAX_VALUE,previousDistance:Double?=null,
-        force:Boolean=false):VoicePhrase {
-        val d=meters.coerceAtLeast(0.0)
-        val immediate=d<=maxOf(9.0,(speed*1.5).toDouble()).coerceAtMost(30.0)
-        val priority=if(immediate)VoicePriority.CRITICAL else VoicePriority.ADVANCE
-        val m=if(immediate) 0 else
-            WholeDistanceVoiceScheduler.checkpoint(d,speed,previousDistance,force) ?: -1
-        val ids=if(m<0)emptyList()else composeAtDistance(type,modifier,instruction,road,cue,m)
-        val parts=ids.map{VoicePart(it,instruction)}.toMutableList()
-        if(immediate && parts.isNotEmpty() && following!=null && nextLength in 0.0..60.0){
-            val next=base(following.type,following.modifier,NavigationPanelSigns.cue(following.type,following.modifier,following.text))
-            if(next in setOf("turn_left","turn_right","keep_left","keep_right","exit_left","exit_right","u_turn"))parts+=VoicePart("then_$next","Then ${following.text}")
+    /** The same live route step is used at every checkpoint. A final instruction
+     * has no distance, road suffix or second queued maneuver. */
+    fun guidance(type: String?, modifier: String?, text: String, cue: NavigationPanelCue,
+                 stage: VoiceStage): VoicePhrase? {
+        val t = norm(type)
+        val m = norm(modifier)
+        fun part(id: String, segment: PandaSegment = PandaSegment.FULL) = VoicePart(id, text, segment)
+        // Combined recordings have a pause after the distance. Only that
+        // introduction is used as a prefix for maneuvers without a full clip.
+        val prefix = when (stage) {
+            VoiceStage.FIVE_KM -> listOf(part("distance_in_5km"))
+            VoiceStage.TWO_KM -> listOf(part("distance_in_2km"))
+            VoiceStage.ONE_KM -> listOf(part("distance_in_1km"))
+            VoiceStage.FIVE_HUNDRED -> listOf(part("turn_left_500m", PandaSegment.IN_500_METRES))
+            VoiceStage.ADVANCE -> listOf(part("turn_right_200m", PandaSegment.IN_200_METRES))
+            VoiceStage.FINAL -> emptyList()
         }
-        return VoicePhrase(if(parts.isEmpty())"await-recorded-cue" else "${ids.joinToString("+")}-$m",priority,parts)
+        val id = when {
+            t in setOf("slip road", "sliproad") && "left" in m -> "keep_left"
+            t in setOf("slip road", "sliproad") && "right" in m -> "keep_right"
+            else -> base(type, modifier, cue)
+        }
+        val parts = when {
+            cue.sign == NavigationSign.ARRIVE || t in setOf("arrive", "arrival") -> when (stage) {
+                VoiceStage.ADVANCE -> listOf(part("arrive_200m"))
+                VoiceStage.FINAL -> listOf(part("approaching_destination"))
+                else -> prefix + part("arrive_200m", PandaSegment.ARRIVAL_WORDS)
+            }
+            "roundabout" in t || "rotary" in t ||
+                cue.sign == NavigationSign.ROUNDABOUT || cue.sign == NavigationSign.ROUNDABOUT_EXIT -> {
+                val leaving = t.startsWith("exit ") || t.endsWith(" exit")
+                val number = cue.roundaboutExit
+                val entry = if (leaving) emptyList() else listOf(part("enter_roundabout"))
+                val exit = when {
+                    number != null && number in 1..10 ->
+                        listOf(part("roundabout_exit_$number", PandaSegment.ORDINAL_EXIT))
+                    number != null && number in 11..99 ->
+                        (listOf("take_exit_number") + numeric(number)).map { part(it) }
+                    leaving -> listOf(part("take_exit"))
+                    else -> emptyList()
+                }
+                prefix + entry + exit
+            }
+            t in setOf("off ramp", "exit", "exit ramp", "motorway exit") ||
+                cue.sign in setOf(NavigationSign.EXIT_LEFT, NavigationSign.EXIT_RIGHT) -> {
+                val numbered = if (stage == VoiceStage.FINAL) emptyList() else exitParts(cue.expresswayExit)
+                prefix + numbered.ifEmpty { listOf("take_exit") }.map { part(it) }
+            }
+            id == "u_turn" -> when (stage) {
+                VoiceStage.ADVANCE -> listOf(part("u_turn_200m", PandaSegment.ADVANCE_U_TURN))
+                VoiceStage.FINAL -> listOf(part("u_turn", PandaSegment.SHORT_U_TURN))
+                else -> prefix + part("u_turn_200m", PandaSegment.MAKE_U_TURN)
+            }
+            id == "turn_right" || id == "turn_left" || id == "keep_left" || id == "keep_right" -> {
+                // Reuse B904's exact combined left/right cues wherever present.
+                val recording = if (stage == VoiceStage.FINAL) null else full(id, stage.metres)
+                if (recording != null) listOf(part(recording)) else prefix + part(id)
+            }
+            else -> {
+                val commands = if (id != null) listOf(id) else
+                    composeAtDistance(type, modifier, text, null, cue, 0)
+                if (commands.isEmpty()) return null
+                prefix + commands.map { part(it) }
+            }
+        }
+        return VoicePhrase("maneuver-${stage.metres}", stage.priority, parts)
     }
-
 }
-/** One far, one medium, one near and one immediate cue per actual maneuver.
- * Reserve a near cue even when the first announcement is many kilometres away. */
-internal class PandaVoiceGate {
-    private var step=-1
-    private val stages=mutableSetOf<Int>()
-    private var observed:Double?=null
-    fun previousDistance(index:Int,distance:Double):Double? {
-        if(index!=step){reset();step=index}
-        val old=observed;observed=distance;return old
-    }
-    fun reset(){step=-1;stages.clear();observed=null}
-    private fun stage(phrase:VoicePhrase,distance:Double):Int =
-        if(phrase.priority==VoicePriority.CRITICAL)0 else if(distance<=250)1 else if(distance<=1500)2 else 3
-    fun eligible(index:Int,phrase:VoicePhrase,distance:Double):Boolean {
-        if(index!=step){reset();step=index}
-        if(phrase.parts.isEmpty() || distance>50000 || 0 in stages)return false
-        val s=stage(phrase,distance)
-        return s !in stages && stages.none{it<s}
-    }
-    fun mark(index:Int,phrase:VoicePhrase,distance:Double){
-        if(index!=step){reset();step=index}
-        stages+=stage(phrase,distance)
+
+/** Sample windows in the pinned B904 24 kHz mono pack. Source files remain
+ * intact. Distance prefixes stop in the pause before the direction. */
+internal enum class PandaSegment(private val startMs: Int = 0, private val endMs: Int? = null) {
+    FULL, IN_500_METRES(0, 1470), IN_200_METRES(0, 1400), SHORT_U_TURN(410, 1040),
+    ADVANCE_U_TURN(0, 2440), MAKE_U_TURN(1405, 2440), ARRIVAL_WORDS(1360), ORDINAL_EXIT(1060);
+
+    fun read(pcm: ByteArray): ByteArray {
+        if (this == FULL) return pcm
+        val bytesPerMs = PandaWav.SAMPLE_RATE * 2 / 1000
+        val from = startMs * bytesPerMs
+        val to = endMs?.times(bytesPerMs) ?: pcm.size
+        require(from < to && to <= pcm.size)
+        val result = pcm.copyOfRange(from, to)
+        // Short ramps suppress clicks at voiced cuts without changing pitch.
+        val samples = java.nio.ByteBuffer.wrap(result).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val fade = 12 * PandaWav.SAMPLE_RATE / 1000
+        for (i in 0 until fade) {
+            val j = samples.limit() - i - 1
+            if (from > 0) samples.put(i, (samples[i] * i / fade).toShort())
+            if (to < pcm.size) samples.put(j, (samples[j] * i / fade).toShort())
+        }
+        return result
     }
 }
