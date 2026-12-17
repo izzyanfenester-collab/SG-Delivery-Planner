@@ -19,8 +19,18 @@ internal data class VoiceProgress(
     fun enoughRoom(distance: Double) = distance >= maxOf(15.0, accuracy * 1.25, speedMps * 1.5)
 }
 
-internal enum class VoiceStage(val metres: Int, val priority: VoicePriority) {
-    ADVANCE(200, VoicePriority.ADVANCE), FINAL(50, VoicePriority.CRITICAL)
+/** Descending route distances. Every milestone is independent, including
+ * 5 km in slow traffic. The last column bounds catch-up after gaps in GPS. */
+internal enum class VoiceStage(val metres: Int, val priority: VoicePriority, private val catchUp: Int) {
+    FIVE_KM(5000, VoicePriority.ADVANCE, 60),
+    TWO_KM(2000, VoicePriority.ADVANCE, 50),
+    ONE_KM(1000, VoicePriority.ADVANCE, 40),
+    FIVE_HUNDRED(500, VoicePriority.ADVANCE, 25),
+    ADVANCE(200, VoicePriority.ADVANCE, 20),
+    FINAL(50, VoicePriority.CRITICAL, 0);
+
+    fun stillUseful(fix: VoiceProgress, distance: Double): Boolean =
+        if (this == FINAL) fix.enoughRoom(distance) else distance >= metres - catchUp
 }
 
 internal data class VoiceRequest(val route: Long, val step: Int, val stage: VoiceStage, val requestAtMs: Long)
@@ -32,8 +42,8 @@ internal class WholeDistanceVoiceScheduler {
     private var step = -1
     private var previous: VoiceProgress? = null
     private var latest: VoiceProgress? = null
-    private var advanceDone = false
-    private var finalDone = false
+    // Only moving forward prevents GPS jitter from repeating a spoken cue.
+    private var nextIndex = 0
     private var preparationMs = 120.0
     private var lastFixMs = -1L
     var pending: VoiceRequest? = null
@@ -42,6 +52,7 @@ internal class WholeDistanceVoiceScheduler {
     fun resetRoute() {
         epoch++
         step = -1
+        nextIndex = 0
         lastFixMs = -1L
         previous = null
         invalidate()
@@ -66,8 +77,7 @@ internal class WholeDistanceVoiceScheduler {
             invalidate()
             previous = null
             step = input.step
-            advanceDone = false
-            finalDone = false
+            nextIndex = 0
         }
         lastFixMs = input.fixMs
         if (!input.trusted(nowMs)) {
@@ -88,16 +98,20 @@ internal class WholeDistanceVoiceScheduler {
         previous = input
         latest = input
         val remaining = input.distanceAt(nowMs)
-        if (remaining < MIN_ADVANCE) advanceDone = true
-        if (!input.enoughRoom(remaining)) finalDone = true
+        // A new step may start anywhere (including inside 50 m). Skip larger
+        // marks that were never approached. Use the original fix for this
+        // first comparison so processing delay cannot lose an exact crossing.
+        while (true) {
+            val stage = nextStage() ?: break
+            val alreadyBehind = old == null && stage != VoiceStage.FINAL &&
+                input.metres + 0.5 < stage.metres
+            if (!alreadyBehind && stage.stillUseful(input, remaining)) break
+            nextIndex++
+        }
         return true
     }
 
-    private fun nextStage(): VoiceStage? = when {
-        finalDone -> null
-        !advanceDone -> VoiceStage.ADVANCE
-        else -> VoiceStage.FINAL
-    }
+    private fun nextStage(): VoiceStage? = VoiceStage.entries.getOrNull(nextIndex)
 
     /** Predict only across a short interval. A new fix replaces this timer.
      * A skipped threshold can still be spoken inside its useful window. */
@@ -123,10 +137,7 @@ internal class WholeDistanceVoiceScheduler {
         if (request.route != epoch || request.step != step || request.stage != nextStage() ||
             !fix.trusted(nowMs) || nowMs < request.requestAtMs) return false
         val distance = fix.distanceAt(nowMs)
-        return distance <= request.stage.metres + 7.0 && when (request.stage) {
-            VoiceStage.ADVANCE -> distance >= MIN_ADVANCE
-            VoiceStage.FINAL -> fix.enoughRoom(distance)
-        }
+        return distance <= request.stage.metres + 7.0 && request.stage.stillUseful(fix, distance)
     }
 
     fun reserve(request: VoiceRequest, nowMs: Long): Boolean {
@@ -147,8 +158,9 @@ internal class WholeDistanceVoiceScheduler {
         pending = null
         val fix = latest ?: return null
         preparationMs = (0.25 * preparationMs + 0.75 * latencyMs).coerceIn(20.0, 600.0)
-        advanceDone = true
-        if (request.stage == VoiceStage.FINAL) finalDone = true
+        // Only STARTED consumes this one mark. A rejected or cancelled
+        // request can retry while it is still useful.
+        nextIndex = maxOf(nextIndex, request.stage.ordinal + 1)
         return fix.distanceAt(nowMs)
     }
 
@@ -162,6 +174,4 @@ internal class WholeDistanceVoiceScheduler {
         return pending != null || (delta >= 0 && fix.speedMps >= 0.5 &&
             delta / fix.speedMps <= seconds + preparationMs / 1000.0 + 0.25)
     }
-
-    private companion object { const val MIN_ADVANCE = 180.0 }
 }

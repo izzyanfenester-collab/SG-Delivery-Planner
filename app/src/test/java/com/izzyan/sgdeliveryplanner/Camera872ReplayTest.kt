@@ -63,6 +63,38 @@ class Camera872ReplayTest {
         assertNotNull(due(p,scan(cam,1800.0)))
         assertNull(CameraVoicePriority872.deferredReason(60.0,null,"continue"))
     }
+    @Test fun twoKilometreCameraAndManeuverKeepIndependentDeliveryState() {
+        for (category in categories.keys) {
+            val cam = camera(category)
+            val alerts = CameraVoicePlanner865()
+            val nav = WholeDistanceVoiceScheduler()
+            val fix = VoiceProgress(1,2016.0,0L,16.0,5.0,0.0,null)
+            assertTrue(nav.observe(fix,0L))
+            assertNull(due(alerts,scan(cam,2016.0)))
+            assertTrue(nav.conflicts(0L,4.0))
+            val instruction = requireNotNull(nav.plan(0L))
+            assertEquals(2000,instruction.stage.metres)
+            assertTrue(nav.reserve(instruction,instruction.requestAtMs))
+            assertTrue(nav.observe(fix.copy(metres=2000.0,fixMs=1000L),1000L))
+            assertTrue(nav.canStart(instruction,1000L))
+            assertNotNull(nav.started(instruction,1000L,120L))
+            val simultaneous = requireNotNull(due(alerts,scan(cam,1998.0)))
+            assertTrue(simultaneous.crossedThreshold)
+            assertEquals(2000.0,requireNotNull(simultaneous.warningThresholdMetres),0.01)
+            assertNotNull(CameraVoicePriority872.deferredReason(1998.0,instruction.stage.priority,"turn"))
+            assertFalse(alerts.isStarted(simultaneous))
+            assertTrue(nav.observe(fix.copy(metres=1936.0,fixMs=5000L),5000L))
+            assertNull(nav.plan(5000L))
+            assertFalse(nav.conflicts(5000L,5.41))
+            val retry = requireNotNull(due(alerts,scan(cam,1936.0)))
+            assertEquals(simultaneous.phrase.key,retry.phrase.key)
+            started(alerts,retry)
+            assertNull(due(alerts,scan(cam,1900.0)))
+            assertTrue(nav.observe(fix.copy(metres=1000.0,fixMs=63500L),63500L))
+            assertEquals(1000,requireNotNull(nav.plan(63500L)).stage.metres)
+        }
+    }
+
     @Test fun explicitOppositeHeadingAndParallelRoadNeverProduceCameraVoice() {
         val cam=camera().copy(directionBearing=270.0)
         val a=scan(cam,1900.0)

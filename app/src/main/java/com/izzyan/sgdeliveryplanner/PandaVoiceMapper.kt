@@ -134,19 +134,34 @@ internal object PandaVoiceMapper {
         if(prefix.isEmpty())return emptyList()
         return prefix+command+roadTail
     }
-    /** Live navigation has exactly two stages. Never pass 50 as a spoken
-     * distance, append a street name, or combine a later turn with this one. */
+    /** The same live route step is used at every checkpoint. A final instruction
+     * has no distance, road suffix or second queued maneuver. */
     fun guidance(type: String?, modifier: String?, text: String, cue: NavigationPanelCue,
                  stage: VoiceStage): VoicePhrase? {
         val t = norm(type)
-        val advance = stage == VoiceStage.ADVANCE
+        val m = norm(modifier)
         fun part(id: String, segment: PandaSegment = PandaSegment.FULL) = VoicePart(id, text, segment)
-        val prefix = part("turn_right_200m", PandaSegment.IN_200_METRES)
-        val prefixParts = if (advance) listOf(prefix) else emptyList()
-        val id = base(type, modifier, cue)
+        // Combined recordings have a pause after the distance. Only that
+        // introduction is used as a prefix for maneuvers without a full clip.
+        val prefix = when (stage) {
+            VoiceStage.FIVE_KM -> listOf(part("distance_in_5km"))
+            VoiceStage.TWO_KM -> listOf(part("distance_in_2km"))
+            VoiceStage.ONE_KM -> listOf(part("distance_in_1km"))
+            VoiceStage.FIVE_HUNDRED -> listOf(part("turn_left_500m", PandaSegment.IN_500_METRES))
+            VoiceStage.ADVANCE -> listOf(part("turn_right_200m", PandaSegment.IN_200_METRES))
+            VoiceStage.FINAL -> emptyList()
+        }
+        val id = when {
+            t in setOf("slip road", "sliproad") && "left" in m -> "keep_left"
+            t in setOf("slip road", "sliproad") && "right" in m -> "keep_right"
+            else -> base(type, modifier, cue)
+        }
         val parts = when {
-            cue.sign == NavigationSign.ARRIVE || t in setOf("arrive", "arrival") ->
-                listOf(part(if (advance) "arrive_200m" else "approaching_destination"))
+            cue.sign == NavigationSign.ARRIVE || t in setOf("arrive", "arrival") -> when (stage) {
+                VoiceStage.ADVANCE -> listOf(part("arrive_200m"))
+                VoiceStage.FINAL -> listOf(part("approaching_destination"))
+                else -> prefix + part("arrive_200m", PandaSegment.ARRIVAL_WORDS)
+            }
             "roundabout" in t || "rotary" in t ||
                 cue.sign == NavigationSign.ROUNDABOUT || cue.sign == NavigationSign.ROUNDABOUT_EXIT -> {
                 val leaving = t.startsWith("exit ") || t.endsWith(" exit")
@@ -160,21 +175,28 @@ internal object PandaVoiceMapper {
                     leaving -> listOf(part("take_exit"))
                     else -> emptyList()
                 }
-                prefixParts + entry + exit
+                prefix + entry + exit
             }
             t in setOf("off ramp", "exit", "exit ramp", "motorway exit") ||
-                cue.sign in setOf(NavigationSign.EXIT_LEFT, NavigationSign.EXIT_RIGHT) ->
-                prefixParts + part("take_exit")
-            id == "u_turn" -> if (advance)
-                listOf(part("u_turn_200m", PandaSegment.ADVANCE_U_TURN))
-                else listOf(part("u_turn", PandaSegment.SHORT_U_TURN))
-            advance && id in setOf("turn_right","turn_left","keep_right","keep_left") ->
-                listOf(part("${id}_200m"))
+                cue.sign in setOf(NavigationSign.EXIT_LEFT, NavigationSign.EXIT_RIGHT) -> {
+                val numbered = if (stage == VoiceStage.FINAL) emptyList() else exitParts(cue.expresswayExit)
+                prefix + numbered.ifEmpty { listOf("take_exit") }.map { part(it) }
+            }
+            id == "u_turn" -> when (stage) {
+                VoiceStage.ADVANCE -> listOf(part("u_turn_200m", PandaSegment.ADVANCE_U_TURN))
+                VoiceStage.FINAL -> listOf(part("u_turn", PandaSegment.SHORT_U_TURN))
+                else -> prefix + part("u_turn_200m", PandaSegment.MAKE_U_TURN)
+            }
+            id == "turn_right" || id == "turn_left" || id == "keep_left" || id == "keep_right" -> {
+                // Reuse B904's exact combined left/right cues wherever present.
+                val recording = if (stage == VoiceStage.FINAL) null else full(id, stage.metres)
+                if (recording != null) listOf(part(recording)) else prefix + part(id)
+            }
             else -> {
                 val commands = if (id != null) listOf(id) else
                     composeAtDistance(type, modifier, text, null, cue, 0)
                 if (commands.isEmpty()) return null
-                prefixParts + commands.map { part(it) }
+                prefix + commands.map { part(it) }
             }
         }
         return VoicePhrase("maneuver-${stage.metres}", stage.priority, parts)
@@ -182,11 +204,10 @@ internal object PandaVoiceMapper {
 }
 
 /** Sample windows in the pinned B904 24 kHz mono pack. Source files remain
- * intact. The common 200 m introduction ends in the pause before "turn right".
- * U-turn and numbered exit windows isolate the words already in the recording. */
+ * intact. Distance prefixes stop in the pause before the direction. */
 internal enum class PandaSegment(private val startMs: Int = 0, private val endMs: Int? = null) {
-    FULL, IN_200_METRES(0, 1400), SHORT_U_TURN(410, 1040),
-    ADVANCE_U_TURN(0, 2440), ORDINAL_EXIT(1060);
+    FULL, IN_500_METRES(0, 1470), IN_200_METRES(0, 1400), SHORT_U_TURN(410, 1040),
+    ADVANCE_U_TURN(0, 2440), MAKE_U_TURN(1405, 2440), ARRIVAL_WORDS(1360), ORDINAL_EXIT(1060);
 
     fun read(pcm: ByteArray): ByteArray {
         if (this == FULL) return pcm

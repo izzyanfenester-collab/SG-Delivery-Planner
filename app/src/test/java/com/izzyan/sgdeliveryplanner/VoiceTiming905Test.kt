@@ -35,7 +35,16 @@ class VoiceTiming905Test {
         Scenario("fork-right","fork","right","fork_keep_right"),
         Scenario("slip-road","on ramp","slight right","keep_right",16.0),
         Scenario("slow-GPS","turn","right","turn_right",13.0,1400,230,140),
-        Scenario("slow-audio","turn","left","turn_left",14.0,500,110,400)
+        Scenario("slow-audio","turn","left","turn_left",14.0,500,110,400),
+        Scenario("straight","continue","straight","continue_straight",19.0),
+        Scenario("slip-left","slip road","left","keep_left"),
+        Scenario("slip-right","sliproad","right","keep_right"),
+        Scenario("ramp-left","on ramp","slight left","keep_left",17.0),
+        Scenario("exit-left","off ramp","left","take_exit",20.0),
+        Scenario("roundabout-exit","exit roundabout","left","roundabout_exit_2",10.0,exit=2),
+        Scenario("roundabout-2","roundabout","left","roundabout_exit_2",9.0,exit=2),
+        Scenario("merge","merge","","merge",16.0),
+        Scenario("destination","arrive","right","approaching_destination",10.0)
     )
 
     private fun phrase(c: Scenario, stage: VoiceStage): VoicePhrase {
@@ -51,18 +60,19 @@ class VoiceTiming905Test {
         VoiceProgress(step,d,ms,v,5.0,0.0,0.0)
 
     @Test fun replayGpsAndPlaybackAcrossAllManeuvers() {
-        val path = listOf(point(0.0),point(260.0))
-        for (c in cases) {
+        val path = listOf(point(0.0),point(5300.0))
+        for (c in cases + Scenario("start-800","turn","left","turn_left")) {
+            val initial = if (c.label == "start-800") 800.0 else 5247.0
             val scheduler = WholeDistanceVoiceScheduler()
             val heard = mutableListOf<Int>()
             var timer: VoiceRequest? = null
             var playbackAt = Long.MAX_VALUE
             var requestAt = 0L
-            fun truth(ms: Long) = 247.0 - c.speed * ms / 1000.0
-            for (ms in 0L..(250000 / c.speed).toLong() step 5L) {
+            fun truth(ms: Long) = initial - c.speed * ms / 1000.0
+            for (ms in 0L..((initial + 3.0) * 1000 / c.speed).toLong() step 5L) {
                 val fixMs = ms - c.processing
                 if (fixMs >= 0 && fixMs % c.interval == 0L) {
-                    val raw = point(260 - truth(fixMs), if (fixMs % 1000 == 0L) 1.5 else -1.5)
+                    val raw = point(5300 - truth(fixMs), if (fixMs % 1000 == 0L) 1.5 else -1.5)
                     val match = requireNotNull(NavigationRoadMatcher.match(raw,path,5f,c.speed.toFloat(),90f))
                     val d = navigationDistance(match.point,path.last())
                     val progress = sample(d,fixMs,c.speed).copy(lateralError=match.distanceMeters)
@@ -86,10 +96,7 @@ class VoiceTiming905Test {
                     assertEquals(c.label,actual,start,0.05)
                     assertTrue("${c.label} at $actual",abs(mark-actual) <= 8.0)
                     assertFalse(clips.any { it.clip.contains("_100m") || it.clip.contains("_50m") })
-                    if (r.stage == VoiceStage.FINAL) {
-                        assertEquals(c.label,c.clip,clips.last().clip)
-                        assertFalse(clips.any { it.segment == PandaSegment.IN_200_METRES })
-                    }
+                    verifySpokenParts(c,r.stage,clips)
                     heard.add(mark)
                     println(String.format(Locale.ROOT,
                         "VOICE905|%s|%.1f|%d|%d|%d|%.2f|%.2f|%d|%s",
@@ -97,18 +104,53 @@ class VoiceTiming905Test {
                         clips.joinToString("+") { if (it.segment == PandaSegment.FULL) it.clip else it.segment.name + "/" + it.clip }))
                 }
             }
-            assertEquals(c.label,listOf(200,50),heard)
+            val required = if (initial == 800.0) listOf(500,200,50) else listOf(5000,2000,1000,500,200,50)
+            assertEquals(c.label,required,heard)
+        }
+    }
+
+    /** Verify the spoken direction and prefix independently of scheduler
+     * timing. A matched distance without the correct direction must fail. */
+    private fun verifySpokenParts(c: Scenario, stage: VoiceStage, clips: List<VoicePart>) {
+        val mark = stage.metres
+        val msg = "${c.label} at $mark m"
+        val last = clips.last()
+        if (stage == VoiceStage.FINAL) {
+            assertEquals(msg,c.clip,last.clip)
+            assertTrue(msg,clips.none { it.clip.startsWith("distance_") || it.clip.endsWith("m") })
+            if (c.clip == "u_turn") assertEquals(PandaSegment.SHORT_U_TURN,last.segment)
+            if (c.type !in setOf("roundabout","rotary")) assertEquals(msg,1,clips.size)
+            return
+        }
+        val suffix = if (mark >= 1000) "${mark/1000}km" else "${mark}m"
+        if (clips.size == 1) {
+            val stem = if (c.type == "arrive") "arrive" else c.clip
+            assertEquals(msg,"${stem}_$suffix",last.clip)
+            if (stem == "u_turn") assertEquals(PandaSegment.ADVANCE_U_TURN,last.segment)
+            return
+        }
+        val first = clips.first()
+        when (mark) {
+            500 -> assertEquals(msg,PandaSegment.IN_500_METRES,first.segment)
+            200 -> assertEquals(msg,PandaSegment.IN_200_METRES,first.segment)
+            else -> assertEquals(msg,"distance_in_$suffix",first.clip)
+        }
+        when (c.type) {
+            "arrive" -> assertEquals(msg,PandaSegment.ARRIVAL_WORDS,last.segment)
+            else -> if (c.clip == "u_turn") assertEquals(msg,PandaSegment.MAKE_U_TURN,last.segment)
+                else assertEquals(msg,c.clip,last.clip)
         }
     }
 
     @Test fun officialPandaAudioWindowsAndExitNumbers() {
         val root = File("src/main/assets/voicepacks/panda_warrior_v2/audio_pcm")
-        val expected = mapOf("turn_right_200m" to 112560,"u_turn" to 87360,"u_turn_200m" to 149040)
+        val expected = mapOf("turn_right_200m" to 112560,"u_turn" to 87360,"u_turn_200m" to 149040,
+            "turn_left_500m" to 110400, "arrive_200m" to 157680)
         for (c in cases + (1..10).map { Scenario("rotary","rotary","left","roundabout_exit_$it",exit=it) }) {
             for (stage in VoiceStage.entries) {
                 val parts = phrase(c,stage).parts
                 if (c.exit != null) assertEquals("roundabout_exit_${c.exit}",parts.last().clip)
-                if (stage == VoiceStage.ADVANCE) assertTrue(parts.first().clip.endsWith("_200m"))
+                verifySpokenParts(c,stage,parts)
                 if (c.label == "u-turn" && stage == VoiceStage.FINAL)
                     assertEquals(PandaSegment.SHORT_U_TURN,parts.single().segment)
                 val blocks = parts.map {
@@ -128,6 +170,16 @@ class VoiceTiming905Test {
         assertEquals("enter_roundabout",noExit.parts.single().clip)
         val eleven = phrase(Scenario("eleven","roundabout","right","number_11",exit=11),VoiceStage.FINAL)
         assertEquals("number_11",eleven.parts.last().clip)
+    }
+
+    @Test fun numberedMotorwayExitAndUnknownDirectionDoNotFallBackToRight() {
+        val cue = NavigationPanelSigns.cue("off ramp","left","Take exit 17B")
+        for (stage in VoiceStage.entries) {
+            val spoken = requireNotNull(PandaVoiceMapper.guidance("off ramp","left","Take exit 17B",cue,stage))
+            if (stage == VoiceStage.FINAL) assertEquals("take_exit",spoken.parts.single().clip)
+            else assertEquals(listOf("take_exit_number","number_17","letter_b"),spoken.parts.drop(1).map { it.clip })
+            assertNull(PandaVoiceMapper.guidance("unknown",null,"",NavigationPanelCue(),stage))
+        }
     }
 
     @Test fun curvedRouteUsesPathLengthNotDistanceToJunction() {

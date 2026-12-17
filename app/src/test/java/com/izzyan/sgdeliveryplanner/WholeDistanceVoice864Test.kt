@@ -17,8 +17,8 @@ class WholeDistanceVoice864Test {
             assertTrue(PandaVoiceMapper.composeAtDistance("turn","right","Turn right",null,cue,d).isEmpty())
     }
 
-    @Test fun preciseProgressIsUnchangedAndOnlyTwoMarksCanTrigger() {
-        for (d in listOf(50000.0,19000.0,3700.0,3000.0,1900.75,1000.0,900.0,800.0,500.0,
+    @Test fun preciseProgressIsUnchangedAndNonTargetsStaySilent() {
+        for (d in listOf(50000.0,19000.0,3700.0,3000.0,1900.75,990.0,900.0,800.0,490.0,
             300.0,250.0,150.0,100.0,90.0,10.0,0.0)) {
             val s = WholeDistanceVoiceScheduler()
             val input = VoiceProgress(1,d,0,10.0,5.0,2.0,null)
@@ -95,6 +95,72 @@ class WholeDistanceVoice864Test {
             s.resetRoute()
             assertFalse(s.observe(bad,0))
             assertNull(s.plan(0))
+        }
+    }
+
+    @Test fun allSixStagesRecoverFromSkippedFixesAndSuppressJitter() {
+        val s = WholeDistanceVoiceScheduler()
+        val targets = listOf(5000,2000,1000,500,200,50)
+        val heard = mutableListOf<Int>()
+        var now = 0L
+        for (d in targets) {
+            // A missing exact-distance fix must not lose the crossing.
+            now += 250000L
+            val p = VoiceProgress(2,d+19.0,now,15.0,4.0,0.0,0.0)
+            assertTrue(s.observe(p,now))
+            assertNull(s.plan(now))
+            now += 1600L
+            assertTrue(s.observe(p.copy(metres=d-5.0,fixMs=now),now))
+            val r = requireNotNull(s.plan(now))
+            assertTrue(s.reserve(r,now))
+            assertTrue(s.canStart(r,now+120))
+            assertNotNull(s.started(r,now+120,120))
+            heard.add(r.stage.metres)
+            s.invalidate()
+            for (distance in listOf(d+1.5,d-1.5,d-5.0)) {
+                now += 400L
+                assertTrue(s.observe(p.copy(metres=distance,fixMs=now),now))
+                assertNull(s.plan(now))
+            }
+        }
+        assertEquals(targets,heard)
+    }
+
+    @Test fun staleAdvanceDoesNotBlockCloserStageAndRerouteRearmsAllSix() {
+        val s = WholeDistanceVoiceScheduler()
+        val first = VoiceProgress(1,5000.0,0,12.0,5.0,0.0,null)
+        assertTrue(s.observe(first,0))
+        val outdated = requireNotNull(s.plan(0))
+        assertTrue(s.reserve(outdated,0))
+        assertFalse(s.canStart(outdated,3000))
+        s.cancel(outdated)
+        assertTrue(s.observe(first.copy(metres=800.0,fixMs=360000),360000))
+        assertNull(s.plan(360000))
+        val heard = mutableListOf<Int>()
+        for (route in 0..1) {
+            if (route == 1) s.resetRoute()
+            val distances = if (route == 0) listOf(500,200,50) else listOf(5000,2000,1000,500,200,50)
+            for (d in distances) {
+                val now = (route + 1L) * 1000000 + (5000 - d) * 100L
+                val input = first.copy(metres=d.toDouble(),fixMs=now)
+                assertTrue(s.observe(input,now))
+                val r = requireNotNull(s.plan(now))
+                assertTrue(s.reserve(r,now))
+                assertTrue(s.canStart(r,now+120))
+                assertNotNull(s.started(r,now+120,120))
+                heard.add(r.stage.metres)
+            }
+        }
+        assertEquals(listOf(500,200,50,5000,2000,1000,500,200,50),heard)
+    }
+
+    @Test fun noExactThresholdRequiredAtSlowSpeedAndNothingAtOneHundredOrZero() {
+        val marks = listOf(5000,2000,1000,500,200,50)
+        assertEquals(marks, VoiceStage.entries.map { it.metres })
+        for (d in marks + listOf(100, 0)) {
+            val s = WholeDistanceVoiceScheduler()
+            assertTrue(s.observe(VoiceProgress(1,d.toDouble(),0,2.0,3.0,0.0,null),0))
+            assertEquals(d.takeIf { it in marks },s.plan(0)?.stage?.metres)
         }
     }
 }

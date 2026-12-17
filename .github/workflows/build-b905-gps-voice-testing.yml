@@ -1,4 +1,4 @@
-name: Build SG Delivery B905 GPS Voice TESTING
+name: Build SG Delivery B905 R2 GPS Voice TESTING
 on:
   push:
     branches: [feature/build-905-gps-voice-testing]
@@ -17,11 +17,14 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor 417dfbd19108750bc36c759eab94d6fcee639cb6 HEAD
+          git merge-base --is-ancestor c74f17d5a39770b75308319b981012d90f8bb093 HEAD
           python3 - <<'PY'
           import subprocess
           allowed={
               '.github/workflows/build-b905-gps-voice-testing.yml',
               'app/build.gradle.kts',
+              'app/src/debug/res/values/strings.xml',
+              'app/src/test/java/com/izzyan/sgdeliveryplanner/Camera872ReplayTest.kt',
               'app/src/main/java/com/izzyan/sgdeliveryplanner/BuiltInNavigationActivity.kt',
               'app/src/main/java/com/izzyan/sgdeliveryplanner/NavigationVoiceAudio.kt',
               'app/src/main/java/com/izzyan/sgdeliveryplanner/PandaVoiceMapper.kt',
@@ -32,6 +35,8 @@ jobs:
           }
           actual=set(subprocess.check_output(['git','diff','--name-only','417dfbd19108750bc36c759eab94d6fcee639cb6','HEAD'],text=True).splitlines())
           assert actual==allowed, actual ^ allowed
+          revision=set(subprocess.check_output(['git','diff','--name-only','c74f17d5a39770b75308319b981012d90f8bb093','HEAD'],text=True).splitlines())
+          assert revision <= {p for p in allowed if not p.endswith(('BuiltInNavigationActivity.kt','NavigationVoiceAudio.kt','PandaVoice857Test.kt'))}, revision
           PY
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17'}
@@ -146,7 +151,7 @@ jobs:
           "$bt/zipalign" -c -P 16 4 "$apk"
           "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
           "$bt/aapt" dump badging "$apk" > dist/badging.txt
-          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing' versionCode='114' versionName='1.4.94-b905-testing'" dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b905r2' versionCode='115' versionName='1.4.94-b905-testing-r2'" dist/badging.txt
           python3 - <<'PY'
           import os,zipfile,re
           from pathlib import Path
@@ -170,23 +175,32 @@ jobs:
           assert results
           report = next(t for t in results if t.attrib["name"].endswith(".VoiceTiming905Test"))
           rows = [line for line in report.findtext("system-out","").splitlines() if line.startswith("VOICE905|")]
-          assert len(rows) >= 39, len(rows)
-          Path("dist/B905-voice-replay.txt").write_text("\n".join(rows)+"\n")
+          tracks = {}
+          for line in rows:
+              _, tag, speed, interval, processing, mark, requested, played, latency, clips = line.split('|')
+              assert int(mark) not in (100, 0) and float(played)>0 and clips
+              tracks.setdefault(tag, []).append(int(mark))
+          assert tracks.pop("start-800") == [500, 200, 50]
+          assert tracks.pop("skipped-fix") == [50]
+          assert len(tracks) >= 28
+          assert all(marks == [5000, 2000, 1000, 500, 200, 50] for marks in tracks.values())
+          assert all(int(t.attrib[k]) == 0 for t in results for k in ("errors","failures"))
+          Path("dist/B905-R2-voice-replay.txt").write_text("\n".join(rows)+"\n")
           print("Unit test totals", {k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")})
           print("\n".join(rows))
           PY
           git rev-parse HEAD > dist/commit.txt
-          cp "$apk" dist/SG-Delivery-B905-Testing.apk
-          (cd dist && sha256sum SG-Delivery-B905-Testing.apk > SG-Delivery-B905-Testing.apk.sha256)
+          cp "$apk" dist/SG-Delivery-B905-R2-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B905-R2-Testing.apk > SG-Delivery-B905-R2-Testing.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: B905-GPS-Voice-Testing-APK
+          name: B905-R2-GPS-Voice-Testing-APK
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: B905-verification-reports
+          name: B905-R2-verification-reports
           path: |
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
