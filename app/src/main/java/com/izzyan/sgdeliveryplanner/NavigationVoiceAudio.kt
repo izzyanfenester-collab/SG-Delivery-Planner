@@ -98,11 +98,10 @@ internal class NavigationVoiceAudio(context:Context, synthOverride: NavigationSy
     private val synth = synthOverride ?: AndroidNavigationSynth908(app)
     fun warmVoice() = synth.start()
     val available209 get() = synth.ready
-    val pack=PandaVoicePack(app)
-    val cameraPack=PandaCameraVoicePack(app)
-    private fun speech(phrase: VoicePhrase) = NavigationSpeech908.sentence(phrase) {
-        (cameraPack.clips[it] ?: pack.clips[it])?.text
-    }
+    private fun speech(phrase: VoicePhrase) =
+        NavigationSpeech908.sentence(phrase, NavigationSpeech908::transcript)
+    fun estimatedSeconds(phrase: VoicePhrase): Double =
+        speech(phrase)?.split(' ')?.size?.let { it / 2.2 + 0.6 } ?: 0.0
     fun supports(clip: String) = NavigationSpeech908.supports(clip)
     fun prepareGuidance(phrases: List<VoicePhrase>) = synth.prepare(phrases.mapNotNull(::speech))
     private val manager=app.getSystemService(Context.AUDIO_SERVICE) as AudioManager

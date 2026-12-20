@@ -1509,9 +1509,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     }
 
     private fun voiceConflict(phrase: VoicePhrase): Boolean {
-        val seconds = phrase.parts.sumOf {
-            (voiceAudio.cameraPack.clips[it.clip] ?: voiceAudio.pack.clips[it.clip])?.seconds ?: 0.0
-        } + 0.065 * (phrase.parts.size - 1)
+        val seconds = voiceAudio.estimatedSeconds(phrase)
         return voiceTiming.conflicts(SystemClock.elapsedRealtime(), seconds)
     }
 

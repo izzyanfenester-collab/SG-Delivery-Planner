@@ -22,6 +22,8 @@ jobs:
           import subprocess
           base = '9889be68e0d845d3b888831c2839f204ece5ab13'
           allowed = {
+              'app/src/main/assets/voicepacks/panda_warrior_camera/manifest.json',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/RoadSpeech907.kt',
               '.github/workflows/build-b908-gps-single-voice-testing.yml',
               'app/build.gradle.kts',
               'app/src/debug/res/values/strings.xml',
@@ -150,6 +152,9 @@ jobs:
           if ! ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest; then
             ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
           fi
+          # Keep historical recordings available only during baseline regression tests.
+          # Strip them before packaging; B908 runtime uses the text-only Kotlin catalogue.
+          rm -rf app/src/main/assets/voicepacks
           ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleDebug
       - name: Verify isolated APK and exact B907 compatibility
         run: |
@@ -167,8 +172,12 @@ jobs:
           with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B907.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
               def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
               assert new.testzip() is None
-              assert len(assets(base))==439 and assets(base)==assets(new)
-              assert all(base.read(n)==new.read(n) for n in assets(base))
+              assert len(assets(base))==439
+              removed = {n for n in assets(base) if n.startswith('assets/voicepacks/')}
+              assert removed and not any(n.startswith('assets/voicepacks/') for n in new.namelist())
+              assert assets(base)-removed == assets(new)
+              assert all(base.read(n)==new.read(n) for n in assets(new))
+              print(f'No recorded voice pack assets in B908; removed {len(removed)} historical files.')
               def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
               assert abis(base)==abis(new)
               db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()

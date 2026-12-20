@@ -4,14 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationSpeech908Test {
-    private val transcripts = mapOf(
-        "turn_right" to "Turn right!",
-        "turn_right_200m" to "In two hundred metres, turn right.",
-        "gps_lost" to "GPS signal lost. Keep following road signs.",
-        "roundabout_exit_3" to "At the roundabout, take the third exit.",
-        "enter_roundabout" to "Enter the roundabout."
-    )
-    private fun sentence(phrase: VoicePhrase) = NavigationSpeech908.sentence(phrase, transcripts::get)
+    private fun sentence(phrase: VoicePhrase) =
+        NavigationSpeech908.sentence(phrase, NavigationSpeech908::transcript)
 
     @Test fun fullNamedTurnAndRoadAreOneSentence() {
         val cue = NavigationPanelCue(NavigationSign.TURN_RIGHT)
