@@ -1,0 +1,233 @@
+name: Build SG Delivery B908 Single English GPS Voice TESTING
+on:
+  push:
+    branches: [feature/build-908-gps-single-english-voice-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-908-gps-single-english-voice-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify B907 TESTING baseline and limited scope
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 9889be68e0d845d3b888831c2839f204ece5ab13 HEAD
+          python3 - <<'PY'
+          import subprocess
+          base = '9889be68e0d845d3b888831c2839f204ece5ab13'
+          allowed = {
+              '.github/workflows/build-b908-gps-single-voice-testing.yml',
+              'app/build.gradle.kts',
+              'app/src/debug/res/values/strings.xml',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/BuiltInNavigationActivity.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/CameraSafetySettingsUi.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/GpsNavigationModePreferences.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/NavigationVoiceAudio.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/NavigationVoiceSettings.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/PandaVoiceMapper.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/AndroidNavigationSynth908.kt',
+              'app/src/main/java/com/izzyan/sgdeliveryplanner/NavigationSpeech908.kt',
+              'app/src/test/java/com/izzyan/sgdeliveryplanner/Camera872PlaybackTest.kt',
+              'app/src/test/java/com/izzyan/sgdeliveryplanner/NavigationSpeech908Test.kt',
+          }
+          actual = set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines())
+          assert actual == allowed, actual ^ allowed
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Fetch exact B907 TESTING artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: B907-GPS-Road-Names-Testing-APK
+          run-id: 50585873347
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline907
+      - name: Check pinned commit and APK before restoring unchanged assets
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/baseline907/commit.txt")" = "9889be68e0d845d3b888831c2839f204ece5ab13"
+          cp "$RUNNER_TEMP/baseline907/SG-Delivery-B907-Testing.apk" "$RUNNER_TEMP/B907.apk"
+          echo "2817729b26dbacd3f54bb5a40d11fd2ec4f6a749a7e07269646fa759ac61b721  $RUNNER_TEMP/B907.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B907.apk') as z:
+              names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+              assert z.testzip() is None
+              assert len(names) == 439, len(names)
+              for n in names:
+                  assert '..' not in Path(n).parts
+                  p=Path('app/src/main')/n
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read(n))
+              assert {str(p.relative_to(Path('app/src/main'))) for p in root.rglob('*') if p.is_file()} == set(names)
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B907 postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print(f'Restored {len(names)} exact B907 assets; postal database integrity verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
+              fi
+            done
+            unzip -tq "$a-$v.jar"
+          done
+      - name: Run full tests lint and build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b907-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B907 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
+          }
+          GRADLE
+          # Full unit tests, lint and debug compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
+          fi
+          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleDebug
+      - name: Verify isolated APK and exact B907 compatibility
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b908' versionCode='118' versionName='1.4.97-b908-testing'" dist/badging.txt
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B907.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert len(assets(base))==439 and assets(base)==assets(new)
+              assert all(base.read(n)==new.read(n) for n in assets(base))
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(base)==abis(new)
+              db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (base,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = Path("app/build/test-results/testDebugUnitTest")
+          results = [ET.parse(p).getroot() for p in tests.glob("TEST-*.xml")]
+          assert results
+          suites = {s.attrib["name"].split(".")[-1]:s for s in results}
+          totals = {k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")}
+          print("Unit test totals", totals)
+          assert int(suites["NavigationSpeech908Test"].attrib["tests"]) == 4
+          assert totals["tests"] >= 796 and not any(totals[k] for k in ("errors","failures","skipped"))
+          postal = suites["DeliveryReportPostal906Test"].findtext("system-out","")
+          assert "B906 postal-only text checks: 90" in postal
+          for n,code in [(1,"544311"),(2,"681234"),(10,"012345"),(25,"750321"),(50,"820456")]:
+              assert f"B906 stop={n} postal={code} preview=history=share pixelsOutsideHeader=unchanged" in postal
+              for name in ("Delivery-Report-", "Original-"):
+                  image = Path("app/build/reports/b906")/(name+code+".png")
+                  assert image.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          print(postal)
+          import csv
+          assert "RoadGuidance907Test" in suites and "NavigationPanel907Test" in suites
+          replay = Path("app/build/reports/b907")
+          with (replay/"timing.csv").open() as f:
+              events=list(csv.DictReader(f))
+          assert len(events)==126
+          for n in range(0,len(events),6):
+              assert [int(row["targetM"]) for row in events[n:n+6]]==[5000,2000,1000,500,200,50]
+          assert all(row["nameSpeech"] and abs(float(row["simulatedStartM"])-int(row["targetM"]))<8 for row in events)
+          assert (replay/"SG-Delivery-B907-GPS-Panel.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          for m in (50,200):
+              assert (replay/f"Panda-{m}.wav").read_bytes().startswith(b"RIFF")
+          print("126 named replay events and native GPS panel passed.")
+          import hashlib
+          rows = sorted(line for line in suites["VoiceTiming905Test"].findtext("system-out","").splitlines() if line.startswith("VOICE905|"))
+          assert len(rows)==172
+          assert hashlib.sha256(("\n".join(rows)+"\n").encode()).hexdigest()=="9e91bc97e2f1f04fdf551603b3aa5a7aa911361467b6f0649f42c7961f8d1092"
+          print("All 172 B905 GPS replay events matched.")
+          PY
+          git rev-parse HEAD > dist/commit.txt
+          cp "$apk" dist/SG-Delivery-B908-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B908-Testing.apk > SG-Delivery-B908-Testing.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B908-GPS-Single-English-Voice-Testing-APK
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B908-verification-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/b907/
+            app/build/reports/b889-status-stamps/B889-runtime-ui-verification.json

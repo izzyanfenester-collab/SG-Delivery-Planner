@@ -21,9 +21,9 @@ internal class GpsNavigationModePreferences(context: Context) {
         store.edit().putBoolean("navigation_sound_enabled", enabled).apply()
     }
     fun voice(): NavigationVoice {
-        if(store.getString("navigation_voice",null)!=NavigationVoice.PANDA.name)
-            store.edit().putString("navigation_voice",NavigationVoice.PANDA.name).apply()
-        return NavigationVoice.PANDA
+        if(store.getString("navigation_voice",null)!=NavigationVoice.ANDROID_ENGLISH.name)
+            store.edit().putString("navigation_voice",NavigationVoice.ANDROID_ENGLISH.name).apply()
+        return NavigationVoice.ANDROID_ENGLISH
     }
     fun voiceVolume(): Float = store.getFloat("navigation_voice_volume",1f).coerceIn(0f,1f)
     fun setVoiceVolume(value:Float) { store.edit().putFloat("navigation_voice_volume",value.coerceIn(0f,1f)).apply() }

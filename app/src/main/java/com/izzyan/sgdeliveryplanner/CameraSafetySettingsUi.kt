@@ -37,7 +37,7 @@ internal fun CameraSafetySettingsPanel(session:NavigationSession) {
         CameraSafetyToggle("GPS Coordinate Camera Alerts (2KM)",p.coordinateCameraAlerts) {
             session.updateCameraPreferences(p.copy(coordinateCameraAlerts=it))
         }
-        CameraSafetyToggle("Panda Warrior Camera Voice",p.voice) {
+        CameraSafetyToggle("Camera Voice Alerts",p.voice) {
             session.updateCameraPreferences(p.copy(voice=it))
         }
         Text("All camera categories: 2.0 KM ahead (route distance)",
@@ -67,7 +67,7 @@ internal fun CameraSafetySettingsPanel(session:NavigationSession) {
         CameraSafetyToggle("Red Speed Font",session.redSpeedFontEnabled878) {
             session.setRedSpeedFont878(it)
         }
-        CameraSafetyToggle("Panda Warrior Overspeed Voice",p.verifiedOverspeedVoice) {
+        CameraSafetyToggle("Overspeed Voice Alert",p.verifiedOverspeedVoice) {
             session.updateCameraPreferences(p.copy(verifiedOverspeedVoice=it))
         }
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -82,7 +82,7 @@ internal fun CameraSafetySettingsPanel(session:NavigationSession) {
         }
         TextButton(onClick={session.previewCameraVoice("overspeed_warning")},
             enabled=session.cameraAudioAvailable && !session.muted) {
-            Text("Test Panda Warrior Overspeed Voice",color=SGColors.Gold,fontSize=12.sp)
+            Text("Test Overspeed Voice Alert",color=SGColors.Gold,fontSize=12.sp)
         }
         Text("Red font: confirmed current road with OFFICIAL or validated MAP DATA speed limit. Voice: OFFICIAL only, +3 km/h for 2s. Unknown: no false warning.",
             color=SGColors.Silver,fontSize=10.sp)
@@ -111,9 +111,9 @@ internal fun CameraSafetySettingsPanel(session:NavigationSession) {
         Text("${session.coordinateCatalogMatchCount} matched speed enforcement reference points (100 expected)",
             color=SGColors.Silver,fontSize=11.sp)
         if(!session.cameraAudioAvailable) Text(
-            "Camera MP3 package incomplete: voice alerts disabled; original 185-clip navigation unaffected.",
+            "Offline English voice not ready. Camera markers still work.",
             color=SGColors.Warning,fontSize=11.sp)
-        else Text("Panda Warrior V2 · 209 real MP3 clips available offline",
+        else Text("Android English voice · offline",
             color=SGColors.Silver,fontSize=11.sp)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             TextButton(onClick={session.previewCameraVoice("speed_camera_ahead")},

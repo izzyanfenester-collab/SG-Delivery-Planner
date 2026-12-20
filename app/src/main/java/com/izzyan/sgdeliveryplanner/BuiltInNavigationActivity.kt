@@ -548,9 +548,23 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     private fun updateRoads907(current: Int, upcoming: Int, nextName: String?) {
         panelRoads907=RoadGuidance907.panel(routeSignMetadata,targets907,current,upcoming,
             street,nextName,instruction,panelCue)
-        if (!muted && active && voiceVolume>0f) voiceAudio.prepareRoads(panelRoads907.target,
-            targets907.getOrNull(upcoming+1),targets907.getOrNull(upcoming+2))
+        if (!muted && active && voiceVolume > 0f) prepareVoice908()
     }
+    private fun prepareVoice908() {
+        val sign = routeSignMetadata.getOrNull(cameraManeuverIndex)
+        val type = sign?.type ?: cameraManeuverType
+        val modifier = sign?.modifier ?: cameraManeuverModifier908
+        val target = panelRoads907.target
+        val stages = VoiceStage.entries.filter { stage ->
+            turnMeters?.let { it >= stage.metres - 65 } != false
+        }.ifEmpty { listOf(VoiceStage.FINAL) }
+        voiceAudio.prepareGuidance(stages.sortedBy { it.metres }.let { eligible ->
+            val next = eligible.lastOrNull()
+            listOfNotNull(next, VoiceStage.FINAL).plus(eligible.asReversed()).distinct()
+        }.mapNotNull { stage -> PandaVoiceMapper.guidance(type, modifier, instruction, panelCue, stage, target) })
+    }
+
+    private var cameraManeuverModifier908: String? = null
     private var visualRoute885: VisualGuidanceRoute885? = null
     var visualGuidance885 by mutableStateOf(VisualGuidanceState885()); private set
     private fun clearVisualGuidance885() { visualGuidance885 = VisualGuidanceState885() }
@@ -781,7 +795,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         if(!active || arrived || offRoute || muted || !cameraPreferences.overspeed ||
             !cameraPreferences.verifiedOverspeedVoice || !overspeedState878.voiceDue ||
             !overspeedState878.confirmed || !voiceAudio.available209 ||
-            "overspeed_warning" !in voiceAudio.cameraPack.clips ||
+            !voiceAudio.supports("overspeed_warning") ||
             SystemClock.elapsedRealtime()-lastFix>6_000L) return
         if((voiceAudio.activePriority?.rank ?: -1) >= VoicePriority.CAMERA.rank)return
         val segment=overspeedState878.roadSegmentId?:return
@@ -929,7 +943,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             return
         }
         if(!cameraAudioAvailable) {
-            cameraVoiceDiagnostic="209-clip Panda Warrior voice assets unavailable"
+            cameraVoiceDiagnostic="Offline English voice not ready"
             approaches.forEach{logCameraApproach872(it,fix,null,"FAILED","authentic-209-audio-pack-unavailable")}
             return
         }
@@ -951,7 +965,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 logCameraApproach872(approach,fix,planned,"DEFERRED",deferred)
                 continue
             }
-            if(planned.clipId !in voiceAudio.cameraPack.clips) {
+            if(!voiceAudio.supports(planned.clipId)) {
                 cameraVoiceDiagnostic="Recorded clip missing: ${planned.clipId}"
                 android.util.Log.w("SGCamera865Voice",
                     "missing id=${planned.cameraId} clip=${planned.clipId}")
@@ -1100,7 +1114,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     private var voiceTimer: Runnable? = null
     private var voiceFixValid = false
     var voiceVolume by mutableStateOf(gpsModePreferences.voiceVolume()); private set
-    val pandaAvailable get() = voiceAudio.pack.available
+    val englishVoiceReady get() = voiceAudio.available209
     val previewingVoice get() = voiceAudio.previewing
     private var gpsWasLost=false
     private var startAnnounced=false
@@ -1110,15 +1124,15 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         voiceAudio.setVolume(voiceVolume)
     }
     fun previewVoice() {
-        if(!active || muted || !pandaAvailable) return
+        if(!active || muted || !englishVoiceReady) return
         voiceAudio.play(VoicePhrase("preview", VoicePriority.PREVIEW,
             PandaVoiceMapper.composeAtDistance("turn","right","Turn right",null,NavigationPanelCue(NavigationSign.TURN_RIGHT),3000).map { VoicePart(it,"Preview") }))
     }
     fun previewCameraVoice(clipId:String) {
         if(!active || muted || !cameraAudioAvailable || clipId !in CameraVoiceAssetIds865.ALL) return
-        if(clipId !in voiceAudio.cameraPack.clips) return
+        if(!voiceAudio.supports(clipId)) return
         voiceAudio.play(VoicePhrase("preview-camera-$clipId",VoicePriority.PREVIEW,
-            listOf(VoicePart(clipId,"Authentic Panda Warrior V2 camera recording"))))
+            listOf(VoicePart(clipId,"Camera voice preview"))))
     }
     fun stopVoicePreview()=voiceAudio.stopPreview()
     private var requestJob: Job? = null
@@ -1138,7 +1152,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
 
     suspend fun run(): Unit = coroutineScope {
         gpsModePreferences.voice(); voiceVolume = gpsModePreferences.voiceVolume(); voiceAudio.setVolume(voiceVolume)
-        if (!muted) voiceAudio.warmRoads()
+        if (!muted) voiceAudio.warmVoice()
         try { loadCameraStore() } catch (_:Exception) {
             cameraRefreshMessage="No validated camera snapshot available."
         }
@@ -1168,7 +1182,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 destination = Repository(context.applicationContext as android.app.Application).resolve(destination.postal)
                 require(GpsPoint(destination.lat, destination.lon).valid())
             }
-            route?.takeIf { !arrived }?.let { sdk.startNavigation(it); startAnnounced=true; pandaStatus("start_navigation","Start navigation.",VoicePriority.CHARACTER) }
+            route?.takeIf { !arrived }?.let { sdk.startNavigation(it); startAnnounced=true; speakStatus("start_navigation","Start navigation.",VoicePriority.CHARACTER) }
             launch {
                 while (isActive) {
                     delay(5_000)
@@ -1178,7 +1192,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                         reroute.resetDrift(); instantDetector.reset(); arrival = ArrivalDetector(); adaptiveEta.reset(); remainingSeconds = baseRemainingSeconds
                         if(!gpsWasLost) {
                             gpsWasLost=true; invalidateVoice(rejectFix = true); voiceAudio.stop()
-                            pandaStatus("gps_lost","GPS signal lost. Keep following road signs.")
+                            speakStatus("gps_lost","GPS signal lost. Keep following road signs.")
                         }
                     }
                 }
@@ -1210,7 +1224,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 updateOverspeedVisual879(fix)
                 scanCameraSafety(fix,now)
                 updateRoadSpeed875(fix)
-                if(gpsWasLost) { gpsWasLost=false; pandaStatus("gps_restored","GPS signal restored.") }
+                if(gpsWasLost) { gpsWasLost=false; speakStatus("gps_restored","GPS signal restored.") }
                 val reliable = RerouteFix(GpsPoint(fix.latitude,fix.longitude),fix.accuracy,
                     fix.speed.takeIf { fix.hasSpeed() },
                     fix.bearing.takeIf { fix.hasBearing() && (!fix.hasBearingAccuracy() || fix.bearingAccuracyDegrees <= 35f) },
@@ -1235,7 +1249,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 if (!offRoute && arrival.update(navigationDistance(point, GpsPoint(destination.lat, destination.lon)), fix.accuracy, remainingMeters)) {
                     arrived = true; clearVisualGuidance885(); instruction = "Arrived"; remainingMeters = 0.0; baseRemainingSeconds = 0.0; remainingSeconds = 0.0
                     requestJob?.cancel(); sdk.stopNavigation(); invalidateVoice(); voiceAudio.stop()
-                    pandaStatus("arrived","You have arrived at the destination.",VoicePriority.CRITICAL)
+                    speakStatus("arrived","You have arrived at the destination.",VoicePriority.CRITICAL)
                     return@collect
                 }
                 if (route == null && !loading && reliable.accuracy <= 35 && now - reliable.timeMs <= 2_500 &&
@@ -1253,7 +1267,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                             // Dispatch the routing request in this GPS callback before
                             // opening audio focus or preparing a status MP3.
                             main.post { if(active && offRoute && !arrived)
-                                pandaStatus(statusClip,"Recalculating route.") }
+                                speakStatus(statusClip,"Recalculating route.") }
                         }
                         if (!loading && reroute.requestAllowed(now)) requestRoute(reliable,decision)
                         else if (loading && requestGate.shouldSupersede(reliable) && reroute.requestAllowed(now))
@@ -1287,7 +1301,6 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         invalidateVoice()
         panelRoads907=PanelRoads907()
         targets907=emptyList()
-        voiceAudio.clearRoads()
         val id=requestGate.begin(fix)
         requestJob?.cancel()
         upcomingEnforcementCamera=null
@@ -1327,6 +1340,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 cameraRoadName=current.name
                 cameraManeuverIndex=if(steps.size>1) 1 else 0
                 cameraManeuverType=next.maneuver.type?.toString()
+                cameraManeuverModifier908=next.maneuver.modifier?.toString()
                 followingTurnMeters=if(steps.size>2) next.distance.coerceAtLeast(0.0) else null
                 turnMeters=current.distance.coerceAtLeast(0.0)
                 instruction=next.maneuver.instruction?.takeIf { it.isNotBlank() }
@@ -1350,7 +1364,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 } else if (!startAnnounced) {
                     startAnnounced=true
                     if ((turnMeters ?: 0.0) > 50)
-                        pandaStatus("start_navigation","Start navigation.",VoicePriority.CHARACTER)
+                        speakStatus("start_navigation","Start navigation.",VoicePriority.CHARACTER)
                 }
                 // Re-submit the most recent fix immediately. The SDK projects it onto
                 // the new route, so even the first short step uses current progress
@@ -1368,7 +1382,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     reroute.failed(SystemClock.elapsedRealtime(),(e as? NavigationRateLimited)?.retryMs)
                     message=ROUTE_UNAVAILABLE
                     if(!unavailableAnnounced) { unavailableAnnounced=true
-                        pandaStatus("route_unavailable","Route unavailable. Please follow road signs.") }
+                        speakStatus("route_unavailable","Route unavailable. Please follow road signs.") }
                 }
             } finally { if(requestGate.isCurrent(id)) loading=false }
         }
@@ -1389,6 +1403,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         val nextIndex = p.stepIndex + if (current.nextStep != null) 1 else 0
         cameraManeuverIndex=nextIndex
         cameraManeuverType=next.maneuver.type?.toString()
+        cameraManeuverModifier908=next.maneuver.modifier?.toString()
         cameraRoadName=current.step.name
         val cameraSteps=p.directionsRoute.legs.single().steps
         followingTurnMeters=if(nextIndex+1<cameraSteps.size)
@@ -1426,10 +1441,10 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         if (muted == !enabled) return
         muted = !enabled
         gpsModePreferences.setSoundEnabled(enabled)
-        if (muted) { invalidateVoice(); voiceAudio.stop(); voiceAudio.clearRoads() }
-        else { voiceAudio.warmRoads(); voiceAudio.prepareRoads(panelRoads907.target) }
+        if (muted) { invalidateVoice(); voiceAudio.stop() }
+        else { voiceAudio.warmVoice(); prepareVoice908() }
     }
-    private fun pandaStatus(id:String,fallback:String,priority:VoicePriority=VoicePriority.STATUS) {
+    private fun speakStatus(id:String,fallback:String,priority:VoicePriority=VoicePriority.STATUS) {
         if(active && !muted)
             voiceAudio.play(VoicePhrase(id,priority,listOf(VoicePart(id,fallback))))
     }

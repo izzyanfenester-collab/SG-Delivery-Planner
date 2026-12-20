@@ -2,7 +2,7 @@ package com.izzyan.sgdeliveryplanner
 
 import java.util.Locale
 
-internal enum class NavigationVoice(val label:String) { PANDA("Panda Warrior V2 – English") }
+internal enum class NavigationVoice(val label:String) { ANDROID_ENGLISH("Android English (offline)") }
 internal enum class VoicePriority(val rank:Int) { PREVIEW(0), CHARACTER(1), STATUS(2), CAMERA(3), ADVANCE(4), CRITICAL(5) }
 internal data class VoicePart(val clip:String, val description:String, val segment:PandaSegment = PandaSegment.FULL)
 internal data class VoicePhrase(val key:String,val priority:VoicePriority,val parts:List<VoicePart>,

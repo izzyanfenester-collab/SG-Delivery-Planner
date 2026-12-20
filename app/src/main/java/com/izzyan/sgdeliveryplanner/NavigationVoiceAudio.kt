@@ -15,8 +15,6 @@ import androidx.compose.runtime.setValue
 import com.google.gson.JsonParser
 import java.io.File
 import java.io.OutputStream
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
 
 internal const val PANDA_ASSET_ROOT="voicepacks/panda_warrior_v2"
 internal data class PandaClip(val id:String,val path:String,val text:String,val seconds:Double)
@@ -95,19 +93,20 @@ internal data class PandaPlaybackEvent866(
     val reason:String,
     val elapsedMs:Long
 )
-internal class NavigationVoiceAudio(context:Context):AutoCloseable {
+internal class NavigationVoiceAudio(context:Context, synthOverride: NavigationSynth908? = null):AutoCloseable {
     private val app=context.applicationContext
-    private val roadVoice=RoadSpeech907(app)
-    fun warmRoads() = roadVoice.start()
-    fun prepareRoads(vararg names:RoadTarget907?) = roadVoice.prepare(names)
-    fun clearRoads() = roadVoice.clear()
+    private val synth = synthOverride ?: AndroidNavigationSynth908(app)
+    fun warmVoice() = synth.start()
+    val available209 get() = synth.ready
     val pack=PandaVoicePack(app)
     val cameraPack=PandaCameraVoicePack(app)
-    val available209 get()=pack.available && cameraPack.available && (pack.clips.keys intersect cameraPack.clips.keys).isEmpty()
+    private fun speech(phrase: VoicePhrase) = NavigationSpeech908.sentence(phrase) {
+        (cameraPack.clips[it] ?: pack.clips[it])?.text
+    }
+    fun supports(clip: String) = NavigationSpeech908.supports(clip)
+    fun prepareGuidance(phrases: List<VoicePhrase>) = synth.prepare(phrases.mapNotNull(::speech))
     private val manager=app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val handler=Handler(Looper.getMainLooper())
-    private val executor=Executors.newSingleThreadExecutor()
-    private var preparation:Future<*>?=null
     private val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus=AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -129,9 +128,9 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
     private fun notifyCurrent(state:PandaPlaybackState866,reason:String){
         val key=current?.key ?: return
         val receiver=playbackObserver ?: return
-        // All existing callers run on the main thread; MP3 worker posts callbacks to it.
+        // All callbacks run on the main thread.
         runCatching { receiver(PandaPlaybackEvent866(key,state,reason,SystemClock.elapsedRealtime())) }
-            .onFailure { Log.e("SGPanda866","playback observer threw",it) }
+            .onFailure { Log.e("SGVoice908","playback observer threw",it) }
     }
 
     private var volume=1f
@@ -144,24 +143,23 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
         observer:((PandaPlaybackEvent866)->Unit)?=null
     ):Boolean {
         if(closed || volume<=0f || phrase.parts.isEmpty()) {
-            Log.w("SGPanda866","REJECTED key=${phrase.key} reason=closed-muted-or-empty")
+            Log.w("SGVoice908","REJECTED key=${phrase.key} reason=closed-muted-or-empty")
             return false
         }
-        if(!pack.available || phrase.parts.any{it.clip !in pack.clips && it.clip !in cameraPack.clips}) {
-            Log.w("SGPanda866","REJECTED key=${phrase.key} reason=missing-authentic-audio")
-            return false
-        }
+        val sentence = speech(phrase) ?: return false
+        warmVoice()
+        if (!synth.ready) return false
         val oldOwner=owner
         val old=oldOwner?.current
         if(old!=null && (old.key==phrase.key || old.priority.rank>phrase.priority.rank ||
                 (old.priority==VoicePriority.CAMERA && phrase.priority==VoicePriority.CAMERA))) {
-            Log.d("SGPanda866","REJECTED key=${phrase.key} reason=busy priority=${old.priority}")
+            Log.d("SGVoice908","REJECTED key=${phrase.key} reason=busy priority=${old.priority}")
             return false
         }
         oldOwner?.stop("preempted_by_${phrase.priority}")
         if(oldOwner!==this) stop("new_owner")
         if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            Log.w("SGPanda866","REJECTED key=${phrase.key} reason=audio-focus-denied")
+            Log.w("SGVoice908","REJECTED key=${phrase.key} reason=audio-focus-denied")
             return false
         }
         focusHeld=true;owner=this;current=phrase
@@ -174,90 +172,58 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
             if(token==generation && current?.key==phrase.key && !playbackStarted)
                 stop("prepare-timeout-failed")
         },5_000L)
-        preparation=executor.submit {
-            var file:File?=null
+        synth.render(sentence) { rendered ->
+            if(token!=generation || closed) { rendered?.delete(); return@render }
+            val created = rendered ?: run {
+                stop("tts-synthesis-failed")
+                return@render
+            }
+            waveFile=created
             try {
-                val direct=phrase.parts.singleOrNull()?.clip?.let{cameraPack.clips[it]}
-                val created=File.createTempFile("panda872_",if(direct!=null)".mp3" else ".wav",app.cacheDir)
-                file=created
-                if(direct!=null) {
-                    // Decode and play the original supplied camera MP3, offline.
-                    app.assets.open("$PANDA_CAMERA_ROOT/${direct.path}").use { input ->
-                        created.outputStream().use { input.copyTo(it) }
-                    }
-                    require(created.length()>5_000L){"Camera MP3 empty or truncated"}
-                } else {
-                    val parts=phrase.parts.map { part ->
-                        if(Thread.currentThread().isInterrupted)throw InterruptedException()
-                        app.assets.open("${if(part.clip in cameraPack.clips)PANDA_CAMERA_ROOT else PANDA_ASSET_ROOT}/audio_pcm/${part.clip}.pcm")
-                            .use{part.segment.read(it.readBytes())}
-                    }
-                    val speech=RoadPcm907.attach(parts,phrase.road,{ clip ->
-                        app.assets.open("$PANDA_ASSET_ROOT/audio_pcm/$clip.pcm").use { it.readBytes() }
-                    },roadVoice::read)
-                    if (phrase.road!=null && speech===parts)
-                        Log.w("SGVoice907","Road unavailable at deadline, playing maneuver immediately")
-                    created.outputStream().use { PandaWav.write(it,speech,if (speech===parts) 65 else 32) }
-                }
-                if(Thread.currentThread().isInterrupted)throw InterruptedException()
-                handler.post {
-                    if(token!=generation || closed){created.delete();return@post}
-                    waveFile=created
-                    try {
-                        val media=MediaPlayer();player=media
-                        media.setAudioAttributes(attrs)
-                        media.setDataSource(created.absolutePath)
-                        media.setVolume(volume,volume)
-                        media.setOnPreparedListener {
-                            if(token==generation && player===media) {
-                                try {
-                                    if(stillRelevant?.invoke()==false) {
-                                        stop("no-longer-relevant-before-start")
-                                        return@setOnPreparedListener
-                                    }
-                                    if(manager.getStreamVolume(AudioManager.STREAM_MUSIC)<=0) {
-                                        stop("system-media-volume-zero-failed")
-                                        return@setOnPreparedListener
-                                    }
-                                    media.start()
-                                    playbackStarted=true
-                                    val outputDeviceType=if(android.os.Build.VERSION.SDK_INT>=28)
-                                        runCatching{media.routedDevice?.type}.getOrNull() else null
-                                    Log.i("SGPanda866","PLAYBACK_STARTED key=${phrase.key} clips=${phrase.parts.map{it.clip}} latencyMs=${SystemClock.elapsedRealtime()-requested} outputDeviceType=${outputDeviceType?:"system-default"} mediaVolume=${manager.getStreamVolume(AudioManager.STREAM_MUSIC)}")
-                                    notifyCurrent(PandaPlaybackState866.STARTED,"mediaplayer-started")
-                                }catch(e:Exception){
-                                    Log.e("SGPanda866","PLAYBACK_FAILED key=${phrase.key} start",e)
-                                    stop("start-failed")
-                                }
+                val media=MediaPlayer();player=media
+                media.setAudioAttributes(attrs)
+                media.setDataSource(created.absolutePath)
+                media.setVolume(volume,volume)
+                media.setOnPreparedListener {
+                    if(token==generation && player===media) {
+                        try {
+                            if(stillRelevant?.invoke()==false) {
+                                stop("no-longer-relevant-before-start")
+                                return@setOnPreparedListener
                             }
-                        }
-                        media.setOnCompletionListener {
-                            if(token==generation&&player===media)stop("completed")
-                        }
-                        media.setOnErrorListener { _,what,extra ->
-                            if(token==generation&&player===media) {
-                                Log.e("SGPanda866","PLAYBACK_FAILED key=${phrase.key} media=$what/$extra")
-                                stop("media-error-$what-$extra")
+                            if(manager.getStreamVolume(AudioManager.STREAM_MUSIC)<=0) {
+                                stop("system-media-volume-zero-failed")
+                                return@setOnPreparedListener
                             }
-                            true
+                            media.start()
+                            playbackStarted=true
+                            val outputDeviceType=if(android.os.Build.VERSION.SDK_INT>=28)
+                                runCatching{media.routedDevice?.type}.getOrNull() else null
+                            Log.i("SGVoice908","PLAYBACK_STARTED key=${phrase.key} voice=android-english latencyMs=${SystemClock.elapsedRealtime()-requested} outputDeviceType=${outputDeviceType?:"system-default"} mediaVolume=${manager.getStreamVolume(AudioManager.STREAM_MUSIC)}")
+                            notifyCurrent(PandaPlaybackState866.STARTED,"mediaplayer-started")
+                        }catch(e:Exception){
+                            Log.e("SGVoice908","PLAYBACK_FAILED key=${phrase.key} start",e)
+                            stop("start-failed")
                         }
-                        media.prepareAsync()
-                    }catch(e:Exception){
-                        Log.e("SGPanda866","PLAYBACK_FAILED key=${phrase.key} prepare",e)
-                        stop("prepare-failed")
                     }
                 }
+                media.setOnCompletionListener {
+                    if(token==generation&&player===media)stop("completed")
+                }
+                media.setOnErrorListener { _,what,extra ->
+                    if(token==generation&&player===media) {
+                        Log.e("SGVoice908","PLAYBACK_FAILED key=${phrase.key} media=$what/$extra")
+                        stop("media-error-$what-$extra")
+                    }
+                    true
+                }
+                media.prepareAsync()
             }catch(e:Exception){
-                file?.delete()
-                if(e !is InterruptedException)handler.post {
-                    if(token==generation){
-                        Log.e("SGPanda866","PLAYBACK_FAILED key=${phrase.key} asset/pcm",e)
-                        stop("asset-prepare-failed")
-                    }
-                }
+                Log.e("SGVoice908","PLAYBACK_FAILED key=${phrase.key} prepare",e)
+                stop("prepare-failed")
             }
         }
-        Log.d("SGPanda866","PLAYBACK_ACCEPTED key=${phrase.key}; waiting for real STARTED")
+        Log.d("SGVoice908","PLAYBACK_ACCEPTED key=${phrase.key}; waiting for real STARTED")
         return true
     }
     fun stopPreview(){if(previewing)stop("preview-stopped")}
@@ -278,17 +244,17 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
                 playbackStarted -> PandaPlaybackState866.INTERRUPTED
                 else -> PandaPlaybackState866.CANCELLED
             }
-            Log.i("SGPanda866","PLAYBACK_${state.name} key=${current?.key} reason=$reason wasStarted=$playbackStarted")
+            Log.i("SGVoice908","PLAYBACK_${state.name} key=${current?.key} reason=$reason wasStarted=$playbackStarted")
             notifyCurrent(state,reason)
         }
         // Invalidate async PCM/MediaPlayer callbacks before releasing resources.
         generation++;current=null;previewing=false
         playbackObserver=null;playbackStarted=false
-        preparation?.cancel(true);preparation=null
+        synth.cancelRender()
         val old=player;player=null;runCatching{old?.release()}
         waveFile?.delete();waveFile=null
         if(owner===this)owner=null
         if(focusHeld){focusHeld=false;runCatching{manager.abandonAudioFocusRequest(focus)}}
     }
-    override fun close(){stop("session-closed");closed=true;roadVoice.close();executor.shutdownNow()}
+    override fun close(){stop("session-closed");closed=true;synth.close()}
 }

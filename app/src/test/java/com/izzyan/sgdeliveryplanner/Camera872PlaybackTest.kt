@@ -6,7 +6,6 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,9 +15,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowMediaPlayer
 import java.time.Duration
+import java.io.File
 
-/** Real production controller and supplied MP3 files; Android MediaPlayer is
- * simulated by Robolectric. This does NOT certify speaker/Bluetooth/on-road audio. */
+/** Production controller with synthetic fixture PCM and Robolectric MediaPlayer.
+ * Not a physical-device test of the installed Android English engine. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[28])
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -27,10 +27,19 @@ class Camera872PlaybackTest {
     private lateinit var manager:AudioManager
     @Before fun setup() {
         val context=ApplicationProvider.getApplicationContext<Context>()
-        audio=NavigationVoiceAudio(context)
-        // Generic repository CI omits voice assets; the B872 release workflow
-        // restores B871 assets and explicitly rejects skipped acceptance tests.
-        assumeTrue("Run restore_b871_assets872.py for authentic playback tests",audio.available209)
+        audio=NavigationVoiceAudio(context, object : NavigationSynth908 {
+            override val ready = true
+            override fun start() = Unit
+            override fun prepare(sentences: List<String>) = Unit
+            override fun render(sentence: String, callback: (File?) -> Unit) {
+                assertTrue(sentence.isNotBlank())
+                val file = File.createTempFile("voice-test908-", ".wav", context.cacheDir)
+                file.outputStream().use { PandaWav.write(it, listOf(ByteArray(4800))) }
+                callback(file)
+            }
+            override fun cancelRender() = Unit
+            override fun close() = Unit
+        })
         manager=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         manager.setStreamVolume(AudioManager.STREAM_MUSIC,5,0)
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(5000,0) }
@@ -56,7 +65,7 @@ class Camera872PlaybackTest {
         p.due(CameraApproach(cam,2150.0,true,false),CameraAlertPreferences(),true,true,800.0,16f)
         return p.due(CameraApproach(cam,1890.0,true,true),CameraAlertPreferences(),true,true,800.0,16f)!!
     }
-    @Test fun allSevenCategoriesReachActualControllerStartCallbackUsingOriginalMp3Offline() {
+    @Test fun allSevenCategoriesReachActualControllerStartCallbackWithSynthesisFixture() {
         for(category in listOf("FIXED_SPEED_CAMERA","LTA_SPEED_CAMERA","MOBILE_ENFORCEMENT_LOCATION",
             "POLICE_LASER_LOCATION","AVERAGE_SPEED_ZONE","RED_LIGHT_CAMERA","RED_LIGHT_SPEED_CAMERA")) {
             val planner=CameraVoicePlanner865();val cue=cue(planner,camera(category,category))
@@ -66,7 +75,7 @@ class Camera872PlaybackTest {
             assertFalse(planner.isStarted(cue))
             spinUntil{events.any{it.state==PandaPlaybackState866.STARTED}}
             assertTrue(audio.isPlaybackStarted);assertTrue(planner.isStarted(cue))
-            println("B872 CONTROLLER_REPLAY category=$category previous=2150 current=1890 threshold=2000 crossed=true mp3=${cue.clipId}.mp3 playback=STARTED backend=Robolectric-ShadowMediaPlayer physical-device=false")
+            println("B872 CONTROLLER_REPLAY category=$category previous=2150 current=1890 threshold=2000 crossed=true ttsFixture=${cue.clipId} playback=STARTED backend=Robolectric-ShadowMediaPlayer physical-device=false")
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
             assertTrue(events.any{it.state==PandaPlaybackState866.COMPLETED})
             assertNull(audio.activePhraseKey)
@@ -116,7 +125,7 @@ class Camera872PlaybackTest {
         val events=mutableListOf<PandaPlaybackEvent866>()
         assertTrue(audio.play(c.phrase){events+=it;p.playbackEvent(c,it)})
         p.markRequested(c)
-        // Let the file-copy worker post construction before advancing Android time.
+        // Let the test renderer post construction before advancing Android time.
         repeat(30){shadowOf(Looper.getMainLooper()).idle();Thread.sleep(5)}
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
         assertTrue(events.any{it.state==PandaPlaybackState866.FAILED && it.reason=="prepare-timeout-failed"})
