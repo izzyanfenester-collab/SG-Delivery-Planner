@@ -593,7 +593,7 @@ fun proofTime(value: String) = runCatching { java.time.LocalDateTime.parse(value
         Column(Modifier.fillMaxSize().background(PremiumNavy).padding(12.dp)) {
             Text("Delivery Report",color=PremiumGold,fontSize=DeliveryReportTypography.bodySp.sp,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,maxLines=2)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                bitmap?.let { Image(it.asImageBitmap(),"Delivery Report for stop ${index+1}",Modifier.fillMaxWidth(),contentScale=ContentScale.FillWidth) }
+                bitmap?.let { Image(it.asImageBitmap(),"Delivery Report ${stop.place.postal.trim()}",Modifier.fillMaxWidth(),contentScale=ContentScale.FillWidth) }
                     ?: Text(if(error) "Report could not be prepared. Tap Share Report to retry." else "Preparing report…",color=Color.White)
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {

@@ -17,7 +17,7 @@ import java.util.UUID
 
 fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String = buildString {
     appendLine("Delivery Report")
-    appendLine("Stop ${index+1} · ${stop.place.postal}")
+    appendLine(stop.place.postal.trim())
     appendLine("Customer : ${stop.order?.customerName ?: "—"}")
     appendLine("Phone : ${displayCustomerPhone(stop.order?.phoneNumber)}")
     appendLine("Address : ${customerAddress(stop)}")
@@ -71,7 +71,7 @@ private fun reportStampBitmap(context: Context, drawableId: Int): Bitmap? {
 }
 
 /** Render one dedicated report image, never a screenshot or another customer's card. */
-private class SingleDeliveryReportView(
+internal class SingleDeliveryReportView(
     context: Context,
     text: String,
     private val status: DeliveryBadgeStyle,

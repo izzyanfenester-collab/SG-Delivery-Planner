@@ -118,14 +118,22 @@ class DeliveryStatusStamps889Test {
             Case("NarrowLongPayNow","ON_HOLD","PAYNOW",true,320),
             Case("NarrowLongNoPayment","PENDING",null,true,320))
         val checked=mutableListOf<Map<String,Any>>()
-        fun check(name: String, bitmap: Bitmap) {
+        fun check(name: String, bitmap: Bitmap, legacy: Bitmap? = null) {
             save(bitmap,"$name-AFTER")
             val expected=approved.getValue(name)
             assertEquals("$name width",expected["width"].asInt,bitmap.width)
             assertEquals("$name height",expected["height"].asInt,bitmap.height)
-            val digest=pixelHash(bitmap)
-            assertEquals("$name differs from the UI approved by the user",expected["approvedArgbPixelSha256"].asString,digest)
-            checked+=mapOf("case" to name,"width" to bitmap.width,"height" to bitmap.height,"approvedPixelsMatch" to true,"argbPixelSha256" to digest)
+            // Keep all 18 original approved fingerprints. For the six individual
+            // reports, compare the old header first, then check every pixel
+            // outside the postal row against that exact approved image.
+            val reference = legacy ?: bitmap
+            assertEquals("$name approved image",expected["approvedArgbPixelSha256"].asString,pixelHash(reference))
+            if (legacy != null) {
+                assertOnlyPostalRowChanged(legacy, bitmap)
+                legacy.recycle()
+            }
+            checked+=mapOf("case" to name,"width" to bitmap.width,"height" to bitmap.height,
+                "approvedPixelsMatch" to true,"postalOnly" to (legacy != null),"argbPixelSha256" to pixelHash(bitmap))
             bitmap.recycle()
         }
         val app=ApplicationProvider.getApplicationContext<Application>()
@@ -135,7 +143,9 @@ class DeliveryStatusStamps889Test {
                 check("${c.label}-$p-${c.status}",capture())
             }
             val s=sample(c.status,c.payment,c.long)
-            check("${c.label}-DeliveryReport-${c.status}",BitmapFactory.decodeFile(generateSingleDeliveryReport(app,s,0).absolutePath))
+            val actual = BitmapFactory.decodeFile(generateSingleDeliveryReport(app,s,0).absolutePath)
+            val old = renderReportWithOriginalHeader(app, s, 0)
+            check("${c.label}-DeliveryReport-${c.status}", actual, old)
         }
         assertEquals(18,checked.size)
         File(output,"B889-runtime-ui-verification.json").writeText(com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(

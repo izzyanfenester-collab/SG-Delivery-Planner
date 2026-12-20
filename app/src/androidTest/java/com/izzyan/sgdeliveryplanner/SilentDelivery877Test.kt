@@ -117,7 +117,7 @@ class SilentDelivery877Test {
         fun report(orderIndex: Int) {
             ui.waitUntil(15_000) { vm.deliveryReportOrderId == fixture.stops[orderIndex].orderId }
             ui.waitUntil(20_000) {
-                ui.onAllNodesWithContentDescription("Delivery Report for stop ${orderIndex + 1}")
+                ui.onAllNodesWithContentDescription("Delivery Report ${fixture.stops[orderIndex].place.postal}")
                     .fetchSemanticsNodes().isNotEmpty()
             }
             ui.onNode(hasText("Share Report") and hasAnyAncestor(isDialog())).assertIsEnabled()
