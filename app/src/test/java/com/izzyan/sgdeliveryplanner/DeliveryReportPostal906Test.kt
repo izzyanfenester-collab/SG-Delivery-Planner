@@ -55,8 +55,15 @@ internal fun assertOnlyPostalRowChanged(before: Bitmap, after: Bitmap) {
         after.getPixels(b,0,b.size,0,y,b.size,1)
         if (a.contentEquals(b)) continue
         for (x in a.indices) if (a[x] != b[x]) {
-            // The old one- or two-digit stop header and its shadow fit here.
-            if (y !in 130..198 || x !in 49..510) fail("Unexpected change at ($x,$y)")
+            // Only the old "p" descender casts a shadow below the header.
+            // The B905 API 35 render shows a fading 1-3 level difference there.
+            val header = x in 52..455 && y in 140..198
+            val shadow = x in 128..149 && y in 199..204 && (0..24 step 8).all { shift ->
+                val old = (a[x] ushr shift) and 255
+                val new = (b[x] ushr shift) and 255
+                new - old in 0..4
+            }
+            if (!header && !shadow) fail("Unexpected change at ($x,$y)")
             changed++
         }
     }
