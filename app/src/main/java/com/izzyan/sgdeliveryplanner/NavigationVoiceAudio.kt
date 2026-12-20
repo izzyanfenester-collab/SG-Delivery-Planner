@@ -97,6 +97,10 @@ internal data class PandaPlaybackEvent866(
 )
 internal class NavigationVoiceAudio(context:Context):AutoCloseable {
     private val app=context.applicationContext
+    private val roadVoice=RoadSpeech907(app)
+    fun warmRoads() = roadVoice.start()
+    fun prepareRoads(vararg names:RoadTarget907?) = roadVoice.prepare(names)
+    fun clearRoads() = roadVoice.clear()
     val pack=PandaVoicePack(app)
     val cameraPack=PandaCameraVoicePack(app)
     val available209 get()=pack.available && cameraPack.available && (pack.clips.keys intersect cameraPack.clips.keys).isEmpty()
@@ -188,7 +192,12 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
                         app.assets.open("${if(part.clip in cameraPack.clips)PANDA_CAMERA_ROOT else PANDA_ASSET_ROOT}/audio_pcm/${part.clip}.pcm")
                             .use{part.segment.read(it.readBytes())}
                     }
-                    created.outputStream().use{PandaWav.write(it,parts)}
+                    val speech=RoadPcm907.attach(parts,phrase.road,{ clip ->
+                        app.assets.open("$PANDA_ASSET_ROOT/audio_pcm/$clip.pcm").use { it.readBytes() }
+                    },roadVoice::read)
+                    if (phrase.road!=null && speech===parts)
+                        Log.w("SGVoice907","Road unavailable at deadline, playing maneuver immediately")
+                    created.outputStream().use { PandaWav.write(it,speech,if (speech===parts) 65 else 32) }
                 }
                 if(Thread.currentThread().isInterrupted)throw InterruptedException()
                 handler.post {
@@ -281,5 +290,5 @@ internal class NavigationVoiceAudio(context:Context):AutoCloseable {
         if(owner===this)owner=null
         if(focusHeld){focusHeld=false;runCatching{manager.abandonAudioFocusRequest(focus)}}
     }
-    override fun close(){stop("session-closed");closed=true;executor.shutdownNow()}
+    override fun close(){stop("session-closed");closed=true;roadVoice.close();executor.shutdownNow()}
 }

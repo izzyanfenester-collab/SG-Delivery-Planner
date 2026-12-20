@@ -34,7 +34,9 @@ internal data class RouteSignMetadata(
     val instruction: String? = null,
     val exitNumber: String? = null,
     val roundaboutExit: Int? = null,
-    val nextBannerExit: String? = null
+    val nextBannerExit: String? = null,
+    val roadName: String? = null,
+    val destinationName: String? = null
 )
 
 internal object NavigationPanelSigns {
@@ -168,8 +170,17 @@ internal object NavigationPanelSigns {
                     else null
                 }?.firstOrNull()
             }?.firstOrNull()
+            // Keep the SDK's original name intact for cameras and speed limits.
+            fun clean(value: String?) = RoadGuidance907.english(value)
+            val road = clean(step.text("name:en")) ?: clean(step.obj("names")?.text("en"))
+                ?: clean(step.obj("name")?.text("en")) ?: clean(step.text("name_en"))
+                ?: clean(step.text("name")) ?: clean(step.text("ref"))?.takeIf {
+                    it.matches(Regex("[A-Z]{2,5}"))
+                }
+            val destination = clean(step.text("destination:en")) ?: clean(step.text("destinations:en"))
+                ?: clean(step.text("destinations")) ?: clean(step.text("destination"))
             RouteSignMetadata(type, maneuver.text("modifier"), instruction,
-                explicitNumber, roundNumber, bannerExit)
+                explicitNumber, roundNumber, bannerExit, road, destination)
         }
     }.getOrDefault(emptyList())
 }

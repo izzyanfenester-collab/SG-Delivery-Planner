@@ -176,7 +176,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
                         NavigationPrimaryInstruction885(
                             if (session.arrived) NavigationPanelCue(NavigationSign.ARRIVE) else session.panelCue,
                             session.arrived, session.offRoute, session.turnMeters, session.instruction,
-                            session.street, navigationScreenWidth)
+                            session.street, navigationScreenWidth, session.panelRoads907)
                     }
                     if (session.loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = PremiumGold)
                     session.message?.let { message ->
@@ -465,7 +465,9 @@ internal fun GpsControl(icon: ImageVector, label: String, active: Boolean = fals
 /** Existing primary instruction layout shared with the DEBUG-only GPS replay host. */
 @Composable
 internal fun NavigationPrimaryInstruction885(cue:NavigationPanelCue, arrived:Boolean, offRoute:Boolean,
-    turnMeters:Double?, instruction:String, street:String?, navigationScreenWidth:Int) {
+    turnMeters:Double?, instruction:String, street:String?, navigationScreenWidth:Int,
+    roads:PanelRoads907 = PanelRoads907(RoadGuidance907.english(street), RoadGuidance907.fromInstruction(instruction))) {
+    val primaryRoad = RoadGuidance907.label(cue, arrived, offRoute, instruction, roads.target)
     val compactNavHeader = navigationScreenWidth < 385
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
@@ -504,16 +506,14 @@ internal fun NavigationPrimaryInstruction885(cue:NavigationPanelCue, arrived:Boo
                     }
                 }
             }
-            Text(if (arrived) "Destination reached" else
-                NavigationDisplayTuning.nextRoadLabel(instruction, street),
+            Text(primaryRoad,
                 color = SGColors.White,
                 fontSize = if (compactNavHeader) 19.sp else 22.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 lineHeight = if (compactNavHeader) 22.sp else 26.sp,
                 fontWeight = FontWeight.SemiBold)
-            street?.takeIf {
-                !arrived && it.isNotBlank() && !NavigationDisplayTuning.nextRoadLabel(
-                    instruction, null).equals(it, ignoreCase = true)
+            roads.current?.takeIf {
+                !arrived && !offRoute && it.isNotBlank() && !primaryRoad.equals(it, ignoreCase = true)
             }?.let { currentStreet ->
                 Text("Current: $currentStreet", color = SGColors.Silver,
                     fontSize = if (compactNavHeader) 12.sp else 14.sp,
@@ -543,6 +543,14 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     var instruction by mutableStateOf("Waiting for GPS…"); private set
     var panelCue by mutableStateOf(NavigationPanelCue()); private set
     private var routeSignMetadata: List<RouteSignMetadata> = emptyList()
+    var panelRoads907 by mutableStateOf(PanelRoads907()); private set
+    private var targets907: List<RoadTarget907?> = emptyList()
+    private fun updateRoads907(current: Int, upcoming: Int, nextName: String?) {
+        panelRoads907=RoadGuidance907.panel(routeSignMetadata,targets907,current,upcoming,
+            street,nextName,instruction,panelCue)
+        if (!muted && active && voiceVolume>0f) voiceAudio.prepareRoads(panelRoads907.target,
+            targets907.getOrNull(upcoming+1),targets907.getOrNull(upcoming+2))
+    }
     private var visualRoute885: VisualGuidanceRoute885? = null
     var visualGuidance885 by mutableStateOf(VisualGuidanceState885()); private set
     private fun clearVisualGuidance885() { visualGuidance885 = VisualGuidanceState885() }
@@ -1130,6 +1138,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
 
     suspend fun run(): Unit = coroutineScope {
         gpsModePreferences.voice(); voiceVolume = gpsModePreferences.voiceVolume(); voiceAudio.setVolume(voiceVolume)
+        if (!muted) voiceAudio.warmRoads()
         try { loadCameraStore() } catch (_:Exception) {
             cameraRefreshMessage="No validated camera snapshot available."
         }
@@ -1276,6 +1285,9 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         // clear the newer request's loading state or apply its route/signs.
         clearVisualGuidance885()
         invalidateVoice()
+        panelRoads907=PanelRoads907()
+        targets907=emptyList()
+        voiceAudio.clearRoads()
         val id=requestGate.begin(fix)
         requestJob?.cancel()
         upcomingEnforcementCamera=null
@@ -1306,6 +1318,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 localTraffic.reset(shape,newRoute.distance,newRoute.duration)
                 trafficState=LocalTrafficState.EMPTY
                 routeSignMetadata=result.signs
+                targets907=result.signs.indices.map { RoadGuidance907.resolve(result.signs, it) }
                 visualRoute885=result.visualGuidance
                 val steps=newRoute.legs.single().steps
                 val current=steps.first()
@@ -1321,6 +1334,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     ?: "Continue on the route"
                 panelCue=NavigationPanelSigns.cue(next.maneuver.type?.toString(),next.maneuver.modifier?.toString(),
                     instruction,routeSignMetadata.getOrNull(if(steps.size>1) 1 else 0),routeSignMetadata.firstOrNull())
+                updateRoads907(0,cameraManeuverIndex,next.name)
                 adaptiveEta.reset(); baseRemainingSeconds=newRoute.duration
                 remainingMeters=newRoute.distance; remainingSeconds=newRoute.duration
                 instantDetector.reset(); reroute.succeeded(); offRoute=false; message=null
@@ -1385,6 +1399,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             routeSignMetadata.getOrNull(nextIndex),
             if (current.nextStep != null) routeSignMetadata.getOrNull(p.stepIndex) else null
         )
+        updateRoads907(p.stepIndex,nextIndex,next.name)
         updateVisualGuidance885(p.directionsRoute,nextIndex,turnMeters)
         if (muted || !voiceFixValid || snapped.timeMilliseconds != location?.time) return
         val raw = latestReliableFix ?: return
@@ -1411,7 +1426,8 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         if (muted == !enabled) return
         muted = !enabled
         gpsModePreferences.setSoundEnabled(enabled)
-        if (muted) { invalidateVoice(); voiceAudio.stop() }
+        if (muted) { invalidateVoice(); voiceAudio.stop(); voiceAudio.clearRoads() }
+        else { voiceAudio.warmRoads(); voiceAudio.prepareRoads(panelRoads907.target) }
     }
     private fun pandaStatus(id:String,fallback:String,priority:VoicePriority=VoicePriority.STATUS) {
         if(active && !muted)
@@ -1447,10 +1463,11 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         }
         val request = voiceTiming.plan(now) ?: return
         val routeAtRequest = route
-        val phrase = PandaVoiceMapper.guidance(type, modifier, text, cue, request.stage) ?: return
+        val target = panelRoads907.target
+        val phrase = PandaVoiceMapper.guidance(type, modifier, text, cue, request.stage, target) ?: return
         val stepPhrase = phrase.copy(key="step-${progress.step}-${phrase.key}")
         fun current() = active && !muted && !offRoute && !arrived && voiceFixValid &&
-            route === routeAtRequest && cameraManeuverIndex == progress.step
+            route === routeAtRequest && cameraManeuverIndex == progress.step && panelRoads907.target == target
         val timer = Runnable {
             voiceTimer = null
             val requested = SystemClock.elapsedRealtime()
