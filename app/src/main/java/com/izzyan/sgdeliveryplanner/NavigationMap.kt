@@ -84,6 +84,7 @@ internal fun NavigationMap(
     var routePaintEpoch by remember { mutableIntStateOf(0) }
 
     ErpMapIntegration876(map,styleReady,erp,routePaintEpoch)
+    TrafficLayer909(map,styleReady,session.live)
 
     LaunchedEffect(session.route) {
         // Rerouting starts a fresh travelled/remaining division; map style changes do not.

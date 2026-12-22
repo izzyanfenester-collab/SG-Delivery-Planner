@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sg-delivery-traffic-909
+    runtime: node
+    region: singapore
+    plan: free
+    autoDeployTrigger: off
+    branch: feature/build-909-lta-live-traffic-testing
+    rootDir: traffic909
+    buildCommand: node --test server.test.mjs
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: LTA_ACCOUNT_KEY
+        sync: false
+      - key: TRAFFIC_ALLOWED_KEYS
+        sync: false

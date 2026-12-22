@@ -126,6 +126,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
         var requestedPermission by remember { mutableStateOf(false) }
         var showCameras by remember { mutableStateOf(false) }
         var showLocalTrafficConsent by remember { mutableStateOf(false) }
+        var showLive909 by remember { mutableStateOf(false) }
         var showGpsSettings by remember { mutableStateOf(false) }
         val mapAppearanceStore = remember {
             NavigationMapAppearanceStore(this@BuiltInNavigationActivity)
@@ -172,7 +173,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
                     .onSizeChanged { topPanelHeightPx = it.height }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NavigationGuidanceHeader885(session.visualGuidance885) {
+                    if(!session.live.blocked) NavigationGuidanceHeader885(session.visualGuidance885) {
                         NavigationPrimaryInstruction885(
                             if (session.arrived) NavigationPanelCue(NavigationSign.ARRIVE) else session.panelCue,
                             session.arrived, session.offRoute, session.turnMeters, session.instruction,
@@ -225,10 +226,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
                     }
                     GpsControl(Icons.Filled.Add, "Zoom +") { session.adjustZoom(0.5) }
                     GpsControl(Icons.Filled.Remove, "Zoom −") { session.adjustZoom(-0.5) }
-                    GpsControl(Icons.Filled.Traffic, "Traffic", session.localTrafficVisible) {
-                        if(session.localTrafficVisible)session.toggleLocalTraffic()
-                        else showLocalTrafficConsent=true
-                    }
+                    GpsControl(Icons.Filled.Traffic, "Traffic", session.live.enabled || session.localTrafficVisible) { showLive909=true }
                     GpsControl(Icons.Filled.Settings, "Settings") { showGpsSettings=true }
                 }
 
@@ -267,6 +265,7 @@ class BuiltInNavigationActivity : ComponentActivity() {
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .onSizeChanged { bottomPanelHeightPx = it.height }.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TrafficStatus909(session.live)
                     Text("© OpenStreetMap contributors · OpenFreeMap", color = Color.White, fontSize = 10.sp,
                         modifier = Modifier.background(PremiumNavy.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp))
@@ -362,6 +361,11 @@ class BuiltInNavigationActivity : ComponentActivity() {
         }
         ErpInformationCard876(erp)
         if (showCameras) TrafficCameraDialog(session) { showCameras = false }
+        if(showLive909) TrafficSettings909(session,{showLive909=false}){
+            showLive909=false
+            if(session.localTrafficVisible)session.toggleLocalTraffic() else showLocalTrafficConsent=true
+        }
+        TrafficDetail909(session)
         if (showLocalTrafficConsent) {
             AlertDialog(
                 onDismissRequest = { showLocalTrafficConsent = false },
@@ -1073,6 +1077,163 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     val trafficCameras = TrafficCameraClient()
     private val adaptiveEta = AdaptiveNavigationEta()
     private val localTraffic = LocalNavigationTraffic()
+    val live=LiveTraffic909(context)
+    private var path909:Path909?=null
+    private var lastSwitch909=-600000L
+    private var nextCheck909=0L
+    private var previous909:String?=null
+    private val spoken909=mutableMapOf<String,Long>()
+    private var lastSpoken909=-600000L
+    private var pending909:Pair<String,Long>?=null
+    private fun stopTrafficVoice909(){
+        if(voiceAudio.activePhraseKey?.startsWith("lta-")==true)voiceAudio.stop("traffic-changed")
+    }
+    fun toggleLive909(){
+        live.setLive(!live.enabled)
+        if(live.enabled && localTrafficVisible)toggleLocalTraffic()
+        if(!live.enabled){
+            pending909=null
+            stopTrafficVoice909()
+            updateEta909(SystemClock.elapsedRealtime())
+        }
+    }
+    private fun updateEta909(now:Long){
+        val base=baseRemainingSeconds?:return
+        val personal=adaptiveEta.remainingSeconds(base,remainingMeters?:0.0,now)
+        remainingSeconds=when {
+            live.blocked -> null
+            live.ready && !offRoute -> maxOf(personal,base+(live.impact?.delay?:0.0))
+            else -> personal
+        }
+    }
+    private fun announce909(key:String,text:String,now:Long):Boolean {
+        if(muted || !active || !voiceFixValid || arrived || loading || offRoute || !live.ready ||
+            voiceAudio.activePriority!=null || !voiceAudio.available209 ||
+            now-(spoken909[key]?:-600000L)<300000L || now-lastSpoken909<12000L)return false
+        val phrase=VoicePhrase("lta-"+key,VoicePriority.CHARACTER,listOf(VoicePart("lta909",text)))
+        if(!live.blocked && ((turnMeters?:0.0)<90 || voiceConflict(phrase)))return false
+        val original=route
+        val accepted=voiceAudio.play(phrase,stillRelevant={
+            active && !arrived && !loading && !offRoute && !muted && live.ready && route===original &&
+                (live.blocked || (turnMeters?:0.0)>70)
+        })
+        if(accepted){
+            lastSpoken909=now
+            spoken909[key]=now
+        }
+        return accepted
+    }
+    private suspend fun trafficLoop909()=coroutineScope {
+        launch{live.follow{active && !arrived}}
+        var evaluated=0L
+        var version=0L
+        var lastPoint:GpsPoint?=null
+        var check:Job?=null
+        var wasReady=false
+        while(isActive){
+            delay(1000)
+            val now=SystemClock.elapsedRealtime()
+            val fix=latestReliableFix
+            live.now=System.currentTimeMillis()
+            live.fixAvailable=fix!=null && now-fix.timeMs in 0..5000 && fix.accuracy<=30 && !arrived
+            live.outside=fix!=null && !inSg909(fix.point)
+            val net=live.speeds.data
+            if(live.visible && fix!=null && net!=null &&
+                (lastPoint?.let{navigationDistance(it,fix.point)>75}!=false || version!=live.speeds.time+live.incidents.time)){
+                live.covered=withContext(Dispatchers.Default){net.covers(fix.point)}
+                lastPoint=fix.point
+            }
+            val r=route
+            val path=path909
+            val sites=live.incidents.data
+            if(!live.ready || !voiceFixValid || fix==null || net==null || sites==null ||
+                r==null || path==null || loading || arrived || offRoute || now-fix.timeMs>2200) {
+                if(!live.visible || !live.ready || offRoute || arrived){
+                    stopTrafficVoice909()
+                    check?.cancel()
+                    pending909=null
+                    if(live.outside || !live.enabled || arrived || offRoute || !live.blocked){
+                        live.impact=null
+                        live.warning=null
+                    }
+                    if(!live.visible)lastPoint=null
+                    if(wasReady)updateEta909(now)
+                    wasReady=false
+                }
+                continue
+            }
+            val stamp=live.speeds.time+live.incidents.time
+            val remaining=remainingMeters?:continue
+            val base=baseRemainingSeconds?:continue
+            pending909?.let{(text,until)->
+                if(now>until || announce909("switch",text,now))pending909=null
+            }
+            if(wasReady && live.impact!=null && stamp==version && now-evaluated<10000)continue
+            val result=withContext(Dispatchers.Default) {
+                evaluate909(path.ahead(remaining),net,sites,base)
+            }
+            if(route!==r || !live.ready || offRoute || loading || arrived || live.speeds.time+live.incidents.time!=stamp)continue
+            val previous=live.impact
+            wasReady=true
+            evaluated=now
+            version=stamp
+            live.impact=result
+            if(previous?.key!=result.key && pending909==null)stopTrafficVoice909()
+            if(result.blocked && previous?.blocked!=true){
+                invalidateVoice()
+                nextCheck909=0
+            }
+            live.warning=when{
+                result.blocked -> "Road closed ahead. Follow signs and stop safely if needed."
+                result.uncertain -> "Possible closure nearby. Check road signs."
+                else -> result.alert
+            }
+            updateEta909(now)
+            if(pending909==null){
+                if(result.alert==null && previous?.alert!=null && result.matched>=30)
+                    announce909("improved","Traffic conditions have improved.",now)
+                result.spoken?.let{announce909(result.key,it,now)}
+            }
+            if(!result.affected || check?.isActive==true || now<nextCheck909 || fix.accuracy>15 ||
+                !reroute.requestAllowed(now) || (!result.blocked && (now-lastSwitch909<180000 ||
+                    (turnMeters?:0.0)<100 || result.matched<30 || result.uncertain)))continue
+            nextCheck909=now+if(result.blocked)60000L else 120000L
+            val target=GpsPoint(destination.lat,destination.lon)
+            check=launch {
+                try {
+                    val options=client.alternatives909(fix.point,target,fix.bearing?.takeIf{(fix.speed?:0f)>=3},result.closures)
+                    val pairs=withContext(Dispatchers.Default){
+                        options.filter {
+                            it.route.geometry!=r.geometry && (result.blocked || it.route.geometry!=previous909) &&
+                                safeOption909(it,fix,target,result.closures)
+                        }.map { option ->
+                            val candidate=Path909(option.route,option.shape)
+                            option to evaluate909(candidate.edges,net,sites,option.route.duration)
+                        }
+                    }
+                    val latest=latestReliableFix?:return@launch
+                    val t=SystemClock.elapsedRealtime()
+                    val wall=System.currentTimeMillis()
+                    val fresh=live.ready && live.speeds.valid(wall) && live.incidents.valid(wall) &&
+                        stamp==live.speeds.time+live.incidents.time
+                    val safe=active && !loading && !offRoute && !arrived && voiceFixValid && latest.accuracy<=15 &&
+                        route===r && t-latest.timeMs in 0..2000 && t-fix.timeMs<10000 &&
+                        navigationDistance(fix.point,latest.point)<30 && inSg909(latest.point) &&
+                        (result.blocked || (turnMeters?:0.0)>=100)
+                    val chosen=choose909(result,pairs.map{it.second},t-lastSwitch909,fresh,safe)
+                    if(chosen!=null){
+                        val (candidate,cost)=pairs[chosen]
+                        if(!routeFitsLatestFix(candidate.shape,latest))return@launch
+                        val first=candidate.route.legs.single().steps.first().distance
+                        if(first-navigationDistance(fix.point,latest.point)<maxOf(60.0,(latest.speed?:0f)*5.0))return@launch
+                        requestRoute(fix,RerouteDecision("traffic",t),Accepted909(candidate,cost,switched909(result,cost)))
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(e:NavigationRateLimited){nextCheck909=maxOf(nextCheck909,SystemClock.elapsedRealtime()+e.retryMs)}
+                catch(_:Exception){ /* A failed comparison never invalidates an existing legal route. */ }
+            }
+        }
+    }
     private var baseRemainingSeconds: Double? = null
     private val feed = SessionLocationEngine()
     private val sdk = AndroidMapLibreNavigation(context, locationEngine = feed, options = MapLibreNavigationOptions(
@@ -1164,6 +1325,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         overspeedState878=OverspeedState878()
         active = true; scope = this; startAnnounced=false; adaptiveEta.reset(); arrival = ArrivalDetector(); reroute.resetDrift(); instantDetector.reset(); requestGate.clear(); invalidateVoice(); gpsSanityFilter.reset()
         try {
+            launch{trafficLoop909()}
             launch {
                 while(isActive){
                     delay(1000)
@@ -1232,7 +1394,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                 latestReliableFix = reliable
                 adaptiveEta.observe(if (fix.hasSpeed()) fix.speed.toDouble() else null, fix.accuracy.toDouble(), fix.elapsedRealtimeNanos / 1_000_000,
                     if (fix.hasSpeedAccuracy()) fix.speedAccuracyMetersPerSecond.toDouble() else null)
-                baseRemainingSeconds?.let { base -> remainingSeconds = adaptiveEta.remainingSeconds(base, remainingMeters ?: 0.0, now) }
+                updateEta909(now)
                 if (message?.startsWith("GPS") == true) message = null
                 if (arrived) return@collect
                 val point = GpsPoint(fix.latitude, fix.longitude)
@@ -1291,7 +1453,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         finally { clearVisualGuidance885(); active = false; roadSpeedLookup875?.cancel();roadSpeedStore875.close();requestGate.clear(); requestJob?.cancel(); requestJob = null; loading = false; sdk.stopNavigation(); invalidateVoice(); voiceAudio.stop(); scope = null }
     }
 
-    private fun requestRoute(fix: RerouteFix, decision: RerouteDecision? = null) {
+    private fun requestRoute(fix: RerouteFix, decision: RerouteDecision? = null, accepted:Accepted909?=null) {
         val owner=scope ?: return
         val now=SystemClock.elapsedRealtime()
         if (!reroute.requestAllowed(now) || !active || arrived) return
@@ -1302,6 +1464,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         panelRoads907=PanelRoads907()
         targets907=emptyList()
         val id=requestGate.begin(fix)
+        stopTrafficVoice909()
         requestJob?.cancel()
         upcomingEnforcementCamera=null
         voiceAudio.stopObsoleteCameraForRouteChange()
@@ -1315,7 +1478,9 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         requestJob=owner.launch(start=CoroutineStart.UNDISPATCHED) {
             try {
                 val heading=fix.bearing?.takeIf { (fix.speed?:0f)>=3 && fix.accuracy<=20 }
-                val result=client.routeResult(fix.point,target,heading)
+                val result=accepted?.result?:client.routeResult(fix.point,target,heading)
+                val newPath=withContext(Dispatchers.Default){ Path909(result.route,result.shape) }
+                if(accepted!=null && (!live.ready || offRoute))return@launch
                 if (!active || arrived || !requestGate.isCurrent(id)) return@launch
                 trace?.let { it.response=SystemClock.elapsedRealtime(); recordLatency("response-parsed",it.response,it) }
                 val latest=latestReliableFix
@@ -1327,6 +1492,17 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     return@launch
                 }
                 val newRoute=result.route
+                path909=newPath
+                if(accepted!=null){
+                    previous909=route?.geometry
+                    lastSwitch909=SystemClock.elapsedRealtime()
+                    lastSpoken909=lastSwitch909-13000L
+                    spoken909.remove("switch")
+                } else previous909=null
+                pending909=accepted?.phrase?.let{it to (SystemClock.elapsedRealtime()+15000L)}
+                live.impact=accepted?.impact
+                live.warning=null
+                nextCheck909=0L
                 shape=result.shape
                 localTraffic.reset(shape,newRoute.distance,newRoute.duration)
                 trafficState=LocalTrafficState.EMPTY
@@ -1350,7 +1526,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                     instruction,routeSignMetadata.getOrNull(if(steps.size>1) 1 else 0),routeSignMetadata.firstOrNull())
                 updateRoads907(0,cameraManeuverIndex,next.name)
                 adaptiveEta.reset(); baseRemainingSeconds=newRoute.duration
-                remainingMeters=newRoute.distance; remainingSeconds=newRoute.duration
+                remainingMeters=newRoute.distance; remainingSeconds=accepted?.impact?.eta?:newRoute.duration
                 instantDetector.reset(); reroute.succeeded(); offRoute=false; message=null
                 cancelVoiceTimer()
                 voiceTiming.resetRoute()
@@ -1391,7 +1567,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
     private fun updateProgress(p: RouteProgress, snapped: org.maplibre.navigation.core.location.Location) {
         remainingMeters = p.distanceRemaining.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
         baseRemainingSeconds = p.durationRemaining.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-        remainingSeconds = adaptiveEta.remainingSeconds(baseRemainingSeconds!!, remainingMeters!!, SystemClock.elapsedRealtime())
+        updateEta909(SystemClock.elapsedRealtime())
         turnMeters = p.stepDistanceRemaining.coerceAtLeast(0.0)
         val current = p.currentLegProgress.currentStepProgress
         val next = current.nextStep ?: current.step
@@ -1416,7 +1592,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         )
         updateRoads907(p.stepIndex,nextIndex,next.name)
         updateVisualGuidance885(p.directionsRoute,nextIndex,turnMeters)
-        if (muted || !voiceFixValid || snapped.timeMilliseconds != location?.time) return
+        if (live.blocked || muted || !voiceFixValid || snapped.timeMilliseconds != location?.time) return
         val raw = latestReliableFix ?: return
         val now = SystemClock.elapsedRealtime()
         if (current.nextStep == null || p.currentStepPoints.size < 2) {
