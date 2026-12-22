@@ -79,7 +79,7 @@ class TrafficUi909Test {
         assertEquals(example.key,marker.getStringProperty("key"))
         assertEquals(103.804,(marker.geometry() as org.maplibre.geojson.Point).longitude(),.000001)
         val kinds=listOf(Kind909.CAMERA,Kind909.WORKS,Kind909.ACCIDENT,Kind909.CLOSURE,Kind909.DIVERSION)
-        val icons=kinds.map{icon909(it,3f)}
+        val icons=kinds.map{icon909(it,3f,ui.activity.resources).let{b->Bitmap.createScaledBitmap(b,90,90,true)}}
         ui.setContent {
             IzzDeliveryTheme(true) {
                 Column(Modifier.fillMaxSize().background(PremiumNavy).padding(20.dp),

@@ -56,7 +56,27 @@ internal fun NavigationMap(
     var styleRetry by remember { mutableIntStateOf(0) }
     var destinationMarker by remember { mutableStateOf<Marker?>(null) }
     var fuelMarker by remember { mutableStateOf<Marker?>(null) }
-    var routeLine by remember { mutableStateOf<Polyline?>(null) }
+    val fills910 = remember(map) { mutableListOf<Polyline>() }
+    val route910=session.route
+    val net910=session.live.displayNetwork?.takeIf { session.live.connected && session.live.speeds.valid(session.live.now) }
+    val shape910=session.shape
+    val length910=remember(route910){shape910.zipWithNext{a,b->navigationDistance(a,b)}.sum()}
+    var spans910 by remember(route910,net910){mutableStateOf(emptyList<Span910>())}
+    fun paint910(native:MapLibreMap, points:List<GpsPoint>, at:Double){
+        val parts=split910(points,at,length910,spans910)
+        parts.forEachIndexed { index,(rgb,section)->
+            val color=android.graphics.Color.parseColor(rgb)
+            val line=fills910.getOrNull(index)
+            val coords=section.map{LatLng(it.lat,it.lon)}
+            if(line==null)fills910.add(native.addPolyline(PolylineOptions().addAll(coords).color(color).width(11f)))
+            else if(line.color!=color || line.points!=coords){
+                line.color=color
+                line.points=coords
+                native.updatePolyline(line)
+            }
+        }
+        while(fills910.size>parts.size)native.removePolyline(fills910.removeAt(fills910.lastIndex))
+    }
     var routeOutline by remember { mutableStateOf<Polyline?>(null) }
     var traveledLine by remember { mutableStateOf<Polyline?>(null) }
     val routeProgress = remember { NavigationRouteProgressTracker() }
@@ -242,10 +262,10 @@ internal fun NavigationMap(
     LaunchedEffect(styleReady, session.route, session.live.blocked) {
         val native = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
-        routeLine?.let { runCatching { native.removePolyline(it) } }
+        fills910.forEach { runCatching { native.removePolyline(it) } }
         routeOutline?.let { runCatching { native.removePolyline(it) } }
         traveledLine?.let { runCatching { native.removePolyline(it) } }
-        routeLine = null
+        fills910.clear()
         routeOutline = null
         traveledLine = null
         lastPaintedProgress = Double.NaN
@@ -256,12 +276,21 @@ internal fun NavigationMap(
             android.graphics.Color.rgb(128, 128, 128))
         routeOutline = refreshRouteSection(native, null, smoothRemaining,
             android.graphics.Color.rgb(4, 51, 123), 17f)
-        routeLine = refreshRouteSection(native, null, smoothRemaining,
-            android.graphics.Color.rgb(0, 132, 255), 11f)
+        paint910(native,smoothRemaining,frame?.progressedMeters ?: 0.0)
         session.routeLineRendered(session.route)
         // Route annotations may be installed after ERP's initial GeoJSON layer.
         // Reassert ERP-above-blue-line ordering once the real line exists.
         routePaintEpoch++
+    }
+
+    LaunchedEffect(styleReady,route910,net910,session.live.blocked){
+        val native=map ?: return@LaunchedEffect
+        if(!styleReady || session.live.blocked || route910==null)return@LaunchedEffect
+        spans910=if(net910==null) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            runCatching { bands910(Path909(route910,shape910).edges,net910) }.getOrDefault(emptyList())
+        }
+        val f=routeProgress.current()
+        paint910(native,NavigationRenderGeometry901.render(f?.remaining ?: shape910),f?.progressedMeters ?: 0.0)
     }
 
     // Local, opt-in traffic overlays are updated separately. Keep the solid
@@ -407,8 +436,7 @@ internal fun NavigationMap(
                 android.graphics.Color.rgb(128, 128, 128))
             routeOutline = refreshRouteSection(native, routeOutline, smoothRemaining,
                 android.graphics.Color.rgb(4, 51, 123), 17f)
-            routeLine = refreshRouteSection(native, routeLine, smoothRemaining,
-                android.graphics.Color.rgb(0, 132, 255), 11f)
+            paint910(native,smoothRemaining,frame?.progressedMeters ?: 0.0)
             lastPaintedProgress = frame.progressedMeters
         }
         if (session.cameraMode == "follow" &&

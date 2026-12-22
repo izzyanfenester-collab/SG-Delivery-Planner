@@ -11,7 +11,17 @@ import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.*
 
-internal fun icon909(kind:Kind909,scale:Float):Bitmap {
+internal fun resource910(kind:Kind909)=when(kind){
+    Kind909.ACCIDENT->R.drawable.traffic_accident
+    Kind909.BREAKDOWN->R.drawable.traffic_breakdown
+    Kind909.CLOSURE->R.drawable.traffic_road_closure
+    Kind909.DIVERSION->R.drawable.traffic_diversion
+    Kind909.WORKS->R.drawable.traffic_roadworks
+    Kind909.OTHER->R.drawable.traffic_other
+    Kind909.CAMERA->0
+}
+internal fun icon909(kind:Kind909,scale:Float,res:android.content.res.Resources):Bitmap {
+    if(kind!=Kind909.CAMERA)return BitmapFactory.decodeResource(res,resource910(kind))
     val w=(30*scale).toInt().coerceAtLeast(1)
     val bitmap=Bitmap.createBitmap(w,w,Bitmap.Config.ARGB_8888)
     val c=Canvas(bitmap)
@@ -30,11 +40,6 @@ internal fun icon909(kind:Kind909,scale:Float):Bitmap {
     if(kind==Kind909.CAMERA){
         c.drawRoundRect(7f,10f,19f,20f,2f,2f,paint)
         c.drawPath(Path().apply{moveTo(20f,13f);lineTo(24f,10f);lineTo(24f,20f);lineTo(20f,17f);close()},paint)
-    }else{
-        paint.textSize=18f
-        paint.textAlign=Paint.Align.CENTER
-        paint.typeface=Typeface.DEFAULT_BOLD
-        c.drawText(kind.icon,15f,15f-(paint.ascent()+paint.descent())/2,paint)
     }
     return bitmap
 }
@@ -58,7 +63,8 @@ internal fun markers909(sites:List<Site909>)=FeatureCollection.fromFeatures(site
 @Composable
 internal fun TrafficLayer909(map:MapLibreMap?,ready:Boolean,live:LiveTraffic909) {
     val style=if(ready)map?.style else null
-    val scale909=LocalContext.current.resources.displayMetrics.density
+    val resources910=LocalContext.current.resources
+    val scale909=resources910.displayMetrics.density
     val network=live.displayNetwork
     val stale=!live.connected || !live.speeds.valid(live.now)
     val sites=live.sites
@@ -94,11 +100,11 @@ internal fun TrafficLayer909(map:MapLibreMap?,ready:Boolean,live:LiveTraffic909)
             if(source==null)style.addSource(GeoJsonSource(SITES909,data)) else source.setGeoJson(data)
             if(style.getLayer(SITES909)==null) {
                 Kind909.entries.forEach {kind->
-                    val icon=icon909(kind,scale909).apply{this.density=(160*scale909).toInt()}
+                    val icon=icon909(kind,scale909,resources910).apply{this.density=(160f*maxOf(width,height)/30f).toInt()}
                     style.addImage("lta-icon-"+kind.name,icon,false)
                 }
                 val layer=SymbolLayer(SITES909,SITES909).withProperties(iconImage(Expression.get("icon")),
-                    iconPadding(2f),iconAllowOverlap(false),iconIgnorePlacement(false),
+                    iconSize(Expression.interpolate(Expression.linear(),Expression.zoom(),Expression.stop(10,.75f),Expression.stop(17,1.15f))), iconPadding(2f),iconAllowOverlap(false),iconIgnorePlacement(false),
                     iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
                     iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT))
                 layer.minZoom=10f

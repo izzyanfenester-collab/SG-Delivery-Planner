@@ -46,6 +46,14 @@ internal fun status909(live:LiveTraffic909):String {
     TrafficBadge909(status909(live),live.warning)
 }
 @Composable internal fun TrafficLegend909() {
+    Text("Navigation Route Traffic",color=PremiumGold)
+    listOf(BLUE910 to "Normal / no current match","#FFC107" to "Slow traffic","#EF4444" to "Heavy congestion","#991B1B" to "Severe congestion").forEach{(rgb,label)->
+        Row(Modifier.padding(vertical=2.dp)){
+            Box(Modifier.padding(top=5.dp,end=8.dp).size(32.dp,8.dp).background(Color(android.graphics.Color.parseColor(rgb)),RoundedCornerShape(4.dp)))
+            Text(label,color=Color.White,fontSize=13.sp)
+        }
+    }
+    Text("Islandwide Road Traffic",color=PremiumGold)
     Flow909.entries.forEach{flow->
         Row(Modifier.padding(vertical=2.dp)){
             Box(Modifier.padding(top=5.dp,end=8.dp).size(15.dp,9.dp)
@@ -59,7 +67,17 @@ internal fun status909(live:LiveTraffic909):String {
             },fontSize=13.sp,color=Color.White)
         }
     }
-    Text("!  Accident     B  Breakdown     W  Roadworks\n×  Closure      ↱  Diversion       i  Other",color=PremiumGold,fontSize=12.sp)
+    Kind909.entries.filter{it!=Kind909.CAMERA}.chunked(2).forEach{pair->
+        Row(Modifier.fillMaxWidth()){pair.forEach{k->
+            Row(Modifier.weight(1f),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                IncidentIcon910(k)
+                Text(when(k){Kind909.WORKS->"Roadworks";Kind909.CLOSURE->"Road closure";else->k.name.lowercase().replaceFirstChar{it.uppercase()}},color=Color.White,fontSize=12.sp)
+            }
+        }}
+    }
+}
+@Composable private fun IncidentIcon910(k:Kind909){
+    if(k!=Kind909.CAMERA) Image(androidx.compose.ui.res.painterResource(resource910(k)),null,Modifier.size(32.dp).padding(2.dp))
 }
 private fun stationary909(s:NavigationSession):Boolean {
     val loc=s.location?:return false
@@ -105,6 +123,7 @@ private fun stationary909(s:NavigationSession):Boolean {
 }
 @Composable internal fun Incident909(site:Site909,metres:Double?,updated:Long,stale:Boolean) {
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        IncidentIcon910(site.kind)
         Text(site.type,color=PremiumGold,fontSize=20.sp)
         site.road?.let{Text(it,color=Color.White,fontSize=17.sp)}
         site.direction?.let{Text("Towards $it",color=Color.White)}
