@@ -71,3 +71,67 @@ test('isolated Redis - issue, race, name, list, revoke, expiry', {skip:process.e
  await run('EXPIRE',(await run('KEYS','sg911:code:*'))[0],0)
  assert.equal(await lookup('a'.repeat(64),false,next.code),'invalid')
 })
+
+test('portal security headers and owner-only identity, no password form',async t=>{
+ const {call}=await start(t,{env})
+ const r=await call('')
+ assert.equal(r.status,200)
+ assert.equal(r.headers.get('strict-transport-security'),'max-age=31536000')
+ assert.equal(r.headers.get('x-frame-options'),'DENY')
+ assert.equal(r.headers.get('referrer-policy'),'no-referrer')
+ assert.equal(r.headers.get('cache-control'),'no-store')
+ assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/)
+ assert.doesNotMatch(await r.text(),/type=["']password/)
+ const login=await call('/login')
+ const cookie=login.headers.getSetCookie()[0]
+ assert.match(cookie,/Secure; HttpOnly; SameSite=Lax; Path=\//)
+ const u=new URL(login.headers.get('location'))
+ assert.equal(u.origin,'https://github.com')
+ assert.equal(u.searchParams.get('scope'),'')
+})
+test('login rate limiting cannot be evaded by restarting an OAuth flow',async t=>{
+ let now=1797975000000
+ const {call}=await start(t,{env,clock:()=>now})
+ for(let i=0;i<30;i++)assert.equal((await call('/login')).status,303)
+ const denied=await call('/login')
+ assert.equal(denied.status,429)
+ assert.equal(denied.headers.get('retry-after'),'60')
+ now+=60000
+ assert.equal((await call('/login')).status,303)
+})
+test('admin session expires after inactivity and cannot be revived by a request',async t=>{
+ let now=1797975000000
+ const {call,login}=await start(t,{env,request:auth(337263998),clock:()=>now,run:async()=>['0',[]]})
+ assert.equal(await login(),'/admin')
+ now+=14*60000
+ assert.equal((await call('/list',{})).status,200)
+ now+=16*60000
+ assert.equal((await call('/list',{})).status,401)
+})
+test('issue throttling, static audit events and no secret leakage',async t=>{
+ const records=[]
+ const {call,login}=await start(t,{env,request:auth(337263998),audit:e=>records.push(e),run:async()=>1})
+ await login()
+ for(let i=0;i<10;i++){
+   const r=await call('/issue',{name:'Secret Runner Name'})
+   assert.equal(r.status,200)
+   const {code}=await r.json()
+   assert.match(code,/^[0-9a-f]{32}$/)
+   assert.ok(!JSON.stringify(records).includes(code))
+ }
+ assert.equal((await call('/issue',{name:'Secret Runner Name'})).status,429)
+ assert.equal((await call('/logout',{})).status,200)
+ assert.deepEqual(records,['login_success',...Array(10).fill('code_issued'),'logout'])
+})
+test('malformed admin inputs are rejected before Redis writes',async t=>{
+ let calls=0
+ const {call,login}=await start(t,{env,request:auth(337263998),run:async()=>{calls++;return 1}})
+ await login()
+ for(const data of [[],{name:''},{name:'x'.repeat(61)}, {name:1}]){
+   assert.equal((await call('/issue',data)).status,400)
+ }
+ assert.equal((await call('/issue',{name:'x'.repeat(1100)})).status,413)
+ assert.equal((await call('/revoke',{id:'invalid'})).status,404)
+ assert.equal((await call('/evil',{})).status,404)
+ assert.equal(calls,0)
+})

@@ -1,7 +1,7 @@
 name: SG Delivery Admin verification
 on:
   push:
-    branches: [feature/build-909-lta-live-traffic-testing]
+    branches: [feature/build-909-lta-live-traffic-testing, feature/sg-delivery-admin-security-hardening]
     paths: ['traffic909/**', '.github/workflows/admin-verify.yml']
 permissions:
   contents: read

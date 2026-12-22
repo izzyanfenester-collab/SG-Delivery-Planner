@@ -152,6 +152,9 @@ export function service(store, authorize, handleAdmin=null) {
   return createServer({maxHeaderSize:4096,requestTimeout:10000},async (req,res) => {
     const end = status => res.writeHead(status).end()
     res.setHeader('cache-control','no-store')
+    res.setHeader('Strict-Transport-Security','max-age=31536000')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
     if(handleAdmin && req.url.startsWith('/admin'))return handleAdmin(req,res)
     const activation=req.url==='/v1/activate'
     const registration=req.url==='/v1/registration'
@@ -200,6 +203,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const state=await lookup(fp,legacy,code)
       const now=Date.now()
       if((state==='legacy'||/^\d{13}$/.test(state))&&now-(seen.get(fp)||0)>300000){
+        if(seen.size>=4096){
+          for(const [id,stamp] of seen)if(now-stamp>=300000)seen.delete(id)
+          if(seen.size>=4096)seen.delete(seen.keys().next().value)
+        }
         seen.set(fp,now)
         redis('SET','sg911:seen:'+fp,String(now)).catch(()=>seen.delete(fp))
       }

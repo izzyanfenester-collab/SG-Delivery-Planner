@@ -18,7 +18,7 @@ article b{overflow-wrap:anywhere;max-width:100%}article small{margin:8px 0 14px}
 <body data-mode="MODE"><main>
 <header><strong>SG DELIVERY &nbsp; / &nbsp; ADMIN</strong><button class="alt" id="logout" hidden>Log keluar</button></header>
 <h1>Akses Live Traffic</h1><p id="msg" role="alert"></p>
-<section id="gate"><h2>Log masuk pentadbir</h2><p id="note">Gunakan akaun GitHub pemilik SG Delivery.</p><a id="login" hidden href="/admin/login">Log masuk dengan GitHub</a></section>
+<section id="gate"><h2>Portal pengurusan runner SG Delivery</h2><p id="note">Portal peribadi untuk pemilik SG Delivery. Log masuk akan dibuka di github.com. Portal ini tidak meminta kata laluan GitHub, OTP atau butiran bayaran.</p><a id="login" hidden href="/admin/login">Log masuk dengan GitHub</a></section>
 <div id="dashboard" hidden>
 <div class="stats" id="stats"></div>
 <section><h2>Kod pengaktifan</h2>
@@ -35,13 +35,14 @@ const el=(tag,text,cls='')=>{const e=document.createElement(tag);e.textContent=t
 const date=t=>t?new Date(Number(t)).toLocaleString('en-GB',{timeZone:'Asia/Kuala_Lumpur',dateStyle:'medium',timeStyle:'short'}):'—'
 async function api(path,data={}){
  const r=await fetch('/admin/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(r.status===401)location.replace('/admin')
+ if(r.status===401){location.replace('/admin');throw Error('session')}
+ if(r.status===429)throw Error('rate')
  if(!r.ok)throw Error()
  return r.json()
 }
 async function task(fn){
  $('msg').textContent=''
- try{await fn()}catch{$('msg').textContent='Permintaan gagal. Muat semula untuk semak status.';window.scrollTo(0,0)}
+ try{await fn()}catch(e){$('msg').textContent=e.message==='rate'?'Terlalu banyak permintaan. Tunggu satu minit sebelum cuba lagi.':'Permintaan gagal. Muat semula untuk semak status.';window.scrollTo(0,0)}
 }
 function clear(){ $('result').hidden=true;$('code').textContent='';clearInterval(tick) }
 let tick

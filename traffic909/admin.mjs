@@ -8,6 +8,18 @@ const random=()=>randomBytes(32).toString('base64url')
 const hash=s=>createHash('sha256').update(s)
 const valid=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
 const prefix='sg911:'
+const SESSION_MS=3600000,IDLE_MS=900000
+const ownerId=337263998
+// Fixed, bounded windows. Never trust forwarding/IP headers provided by clients.
+function take(buckets,key,limit,now){
+  let b=buckets.get(key)
+  if(!b||now>=b.until)buckets.set(key,b={count:0,until:now+60000})
+  return ++b.count<=limit
+}
+function sessionKey(value){
+  return typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)?hash(value).digest('hex'):null
+}
+function defaultAudit(event){console.log(JSON.stringify({component:'sg-delivery-admin',event}))}
 async function list(run,kind){
   let cursor='0'
   const keys=new Set()
@@ -31,9 +43,11 @@ export async function dashboard(run,allowed){
       status:state==='revoked'?'Revoked':state?'Active':'Legacy'}]
   })}
 }
-export function panel(allowed,{run=redis,request=fetch,env=process.env}={}){
+export function panel(allowed,{run=redis,request=fetch,env=process.env,clock=Date.now,audit=defaultAudit}={}){
   const client_id=env.ADMIN_GITHUB_CLIENT_ID,client_secret=env.ADMIN_GITHUB_CLIENT_SECRET
-  const sessions=new Map(),flows=new Map()
+  const sessions=new Map(),flows=new Map(),publicRates=new Map()
+  // Only static event labels; no URL, cookies, code, token, device ID or runner name.
+  const log=event=>{try{audit(event)}catch{}}
   async function github(url,options){
     const r=await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(10000)})
     if(!r.ok)throw Error('OAuth')
@@ -45,21 +59,28 @@ export function panel(allowed,{run=redis,request=fetch,env=process.env}={}){
     const cookie=(k,v,t)=>res.appendHeader('Set-Cookie','__Host-'+k+'='+v+'; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age='+t)
     const get=k=>(req.headers.cookie||'').split(/; */).find(x=>x.startsWith('__Host-'+k+'='))?.split('=')[1]
     res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('X-Robots-Tag','noindex, nofollow')
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()')
     res.setHeader('X-Content-Type-Options','nosniff')
     const nonce=random()
     res.setHeader('Content-Security-Policy',"default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'")
     try{
       const {pathname:p,searchParams:q}=new URL(req.url,origin)
-      const now=Date.now(),sid=get('sgadmin')
-      for(const m of [sessions,flows])for(const [k,v] of m)if(v.until<=now)m.delete(k)
+      const now=clock(),sid=sessionKey(get('sgadmin'))
+      for(const [k,v] of sessions)if(v.until<=now||v.idle<=now)sessions.delete(k)
+      for(const [k,v] of flows)if(v.until<=now)flows.delete(k)
+      const session=sessions.get(sid)
+      const limited=()=>{res.setHeader('Retry-After','60');return end(429)}
+      const deny=()=>{log('oauth_denied');return go('/admin?error=1')}
       if(req.method==='GET'&&(p==='/admin'||p==='/admin/')){
-        const mode=sessions.has(sid)?'open':client_id&&client_secret?'login':'setup'
+        const mode=session?'open':client_id&&client_secret?'login':'setup'
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
         return res.end(page.replaceAll('NONCE',nonce).replace('MODE',mode))
       }
       if(!client_id||!client_secret)return end(503)
       if(req.method==='GET'&&p==='/admin/login'){
-        if(flows.size>=256)return end(429)
+        if(!take(publicRates,'login',30,now)||flows.size>=256)return limited()
         const state=random(),verifier=random(),binding=random()
         flows.set(state,{binding,verifier,until:now+300000})
         cookie('sgflow',binding,300)
@@ -67,28 +88,39 @@ export function panel(allowed,{run=redis,request=fetch,env=process.env}={}){
           code_challenge:hash(verifier).digest('base64url'),code_challenge_method:'S256',scope:'',allow_signup:'false'}))
       }
       if(req.method==='GET'&&p==='/admin/callback'){
+        if(!take(publicRates,'callback',60,now))return limited()
         const state=q.get('state'),flow=flows.get(state),code=q.get('code')
-        if(!code||!flow||flow.binding!==get('sgflow'))return go('/admin?error=1')
+        if(!code||!flow||flow.binding!==get('sgflow'))return deny()
         flows.delete(state)
         cookie('sgflow','',0)
         const token=await github('https://github.com/login/oauth/access_token',{method:'POST',headers:{Accept:'application/json'},
           body:new URLSearchParams({client_id,client_secret,code,redirect_uri,code_verifier:flow.verifier})})
-        if(!token.access_token)return go('/admin?error=1')
+        if(!token.access_token)return deny()
         const user=await github('https://api.github.com/user',{headers:{Authorization:'Bearer '+token.access_token,'User-Agent':'SG-Delivery-Admin'}})
-        if(user.id!==337263998)return go('/admin?error=1')
-        const session=random()
+        if(user.id!==ownerId)return deny()
+        const secret=random(),issued=clock()
         sessions.delete(sid)
-        sessions.set(session,{until:Date.now()+3600000})
-        cookie('sgadmin',session,3600)
+        if(sessions.size>=32)sessions.delete(sessions.keys().next().value)
+        sessions.set(sessionKey(secret),{until:issued+SESSION_MS,idle:issued+IDLE_MS,rates:new Map()})
+        cookie('sgadmin',secret,SESSION_MS/1000)
+        log('login_success')
         return go('/admin')
       }
-      if(!sessions.has(sid))return end(401)
+      if(!session)return end(401)
       if(req.method!=='POST'||req.headers.origin!==origin||req.headers['content-type']!=='application/json')return end(403)
-      if(p==='/admin/logout'){sessions.delete(sid);cookie('sgadmin','',0);return end(200,{})}
+      if(p==='/admin/logout'){sessions.delete(sid);cookie('sgadmin','',0);log('logout');return end(200,{})}
+      const limits={'/admin/list':30,'/admin/issue':10,'/admin/name':20,'/admin/revoke':10}
+      if(!Object.hasOwn(limits,p))return end(404)
+      if(!take(session.rates,p,limits[p],now))return limited()
+      session.idle=Math.min(session.until,now+IDLE_MS)
       if(p==='/admin/list')return end(200,await dashboard(run,allowed))
-      let body=''
-      for await(const chunk of req){body+=chunk;if(body.length>1024)return end(413)}
-      const {id,name}=JSON.parse(body)
+      if(Number(req.headers['content-length']||0)>1024)return end(413)
+      const chunks=[];let bytes=0
+      for await(const chunk of req){bytes+=chunk.length;if(bytes>1024)return end(413);chunks.push(chunk)}
+      let input
+      try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{return end(400)}
+      if(!input||typeof input!=='object'||Array.isArray(input))return end(400)
+      const {id,name}=input
       if(p==='/admin/issue'){
         if(typeof name!=='string'||!name.trim()||name.length>60)return end(400)
         const code=randomBytes(16).toString('hex'),suffix=hash(code).digest('hex')
@@ -98,6 +130,7 @@ export function panel(allowed,{run=redis,request=fetch,env=process.env}={}){
           redis.call('SET',KEYS[1],'issued','EX',900)
           return 1`,2,prefix+'code:'+suffix,prefix+'label:'+suffix,name.trim())
         if(ok!==1)return end(503)
+        log('code_issued')
         return end(200,{code})
       }
       if(!valid(id)||(!allowed.has(id)&&!await run('GET',prefix+'device:'+id)))return end(404)
@@ -106,10 +139,12 @@ export function panel(allowed,{run=redis,request=fetch,env=process.env}={}){
           local old=redis.call('GET',KEYS[1])
           if old and old~='revoked' then redis.call('SET',KEYS[2],old) end
           return redis.call('SET',KEYS[1],'revoked')`,2,prefix+'device:'+id,prefix+'date:'+id)
+        log('device_revoked')
         return end(200,{})
       }
       if(p==='/admin/name'&&typeof name==='string'&&name.trim()&&name.length<=60){
         await run('SET',prefix+'name:'+id,name.trim())
+        log('device_renamed')
         return end(200,{})
       }
       return end(400)
