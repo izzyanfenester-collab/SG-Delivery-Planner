@@ -9,7 +9,7 @@ jobs:
   build:
     # B875 and B909 use pinned assets and dedicated full-suite workflows.
     # Its dedicated workflow runs the full test/lint/build suite before publishing.
-    if: github.ref != 'refs/heads/feature/build-875-road-speed-limit-testing' && github.ref != 'refs/heads/feature/build-909-lta-live-traffic-testing'
+    if: github.ref != 'refs/heads/feature/build-911-activation-testing' && github.ref != 'refs/heads/feature/build-875-road-speed-limit-testing' && github.ref != 'refs/heads/feature/build-909-lta-live-traffic-testing'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

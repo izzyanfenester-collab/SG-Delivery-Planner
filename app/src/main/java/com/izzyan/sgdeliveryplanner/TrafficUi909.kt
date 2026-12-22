@@ -26,6 +26,8 @@ internal fun status909(live:LiveTraffic909):String {
     val stamp=minOf(live.speeds.time,live.incidents.time)
     return when {
         !live.enabled -> "LIVE TRAFFIC OFF"
+        live.registration.state=="required" -> "OPEN TRAFFIC TO ACTIVATE"
+        live.registration.state=="revoked" -> "ACCESS REVOKED"
         live.outside -> "OUTSIDE LTA COVERAGE"
         !live.fixAvailable || stamp<=0 -> "TRAFFIC UNAVAILABLE"
         !live.connected || !live.speeds.valid(live.now) || !live.incidents.valid(live.now) -> "TRAFFIC OUTDATED · "+time909(stamp)
@@ -96,6 +98,7 @@ private fun stationary909(s:NavigationSession):Boolean {
                     Switch(checked=live.enabled,onCheckedChange={s.toggleLive909()})
                 }
                 Text(status909(live),color=PremiumGold,fontSize=12.sp)
+                RegistrationPanel911(live)
                 TrafficLegend909()
                 TextButton(enabled=live.visible && !live.cameras.busy,onClick={
                     live.showCameras=!live.showCameras
@@ -117,7 +120,7 @@ private fun stationary909(s:NavigationSession):Boolean {
                 Text("Made available under the Singapore Open Data Licence version 1.0. No government endorsement is implied.",
                     fontSize=12.sp,lineHeight=16.sp,color=Color.White)
                 TextButton(onClick={uri.openUri("https://data.gov.sg/open-data-licence")}){Text("Singapore Open Data Licence",color=PremiumGold)}
-                if(live.device.isNotBlank())Text("Device ID for administrator\n"+live.device,color=Color.LightGray,fontSize=10.sp,lineHeight=13.sp)
+
             }
         },confirmButton={TextButton(onClick=close){Text("Done",color=PremiumGold)}})
 }

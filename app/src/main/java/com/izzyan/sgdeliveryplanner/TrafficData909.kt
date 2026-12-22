@@ -14,6 +14,7 @@ import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.*
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
@@ -23,7 +24,7 @@ private const val CONFIG909="https://raw.githubusercontent.com/izzyanfenester-co
 private const val ALIAS909="sg-traffic-909"
 private fun ByteArray.url909()=Base64.encodeToString(this,Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
 
-private object Identity909 {
+internal object Identity909 {
     @Synchronized fun identity():KeyPair {
         val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         if(store.containsAlias(ALIAS909))
@@ -36,13 +37,17 @@ private object Identity909 {
     }
     fun fingerprint()=MessageDigest.getInstance("SHA-256").digest(identity().public.encoded)
         .joinToString(""){"%02x".format(it.toInt() and 255)}
-    fun sign(request:Request.Builder,path:String) {
+    fun sign(request:Request.Builder,path:String,code:String?=null) {
         val key=identity()
         val time=System.currentTimeMillis().toString()
         val nonce=UUID.randomUUID().toString().replace("-","")
         val proof=Signature.getInstance("SHA256withECDSA").run {
             initSign(key.private)
-            update("GET\n$path\n$time\n$nonce".toByteArray())
+            val payload=if(code==null)"GET\n$path\n$time\n$nonce" else {
+                val digest=MessageDigest.getInstance("SHA-256").digest(code.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
+                "POST\n$path\n$time\n$nonce\n$digest"
+            }
+            update(payload.toByteArray())
             sign().url909()
         }
         request.header("X-Device",key.public.encoded.url909()).header("X-Nonce",nonce)
@@ -70,6 +75,24 @@ internal class TrafficClient909 {
             }
         }
         return url.ifBlank{error("Traffic service unavailable")}
+    }
+    suspend fun registration911(code:String?):String=withContext(Dispatchers.IO){
+        val path=if(code==null)"/v1/registration" else "/v1/activate"
+        val base=server()
+        require(base=="https://sg-delivery-traffic-909.onrender.com")
+        val builder=Request.Builder().url(base+path)
+        if(code!=null)builder.post(ByteArray(0).toRequestBody()).header("X-Activation",code)
+        Identity909.sign(builder,path,code)
+        val auth=http.newBuilder().callTimeout(20,TimeUnit.SECONDS).build()
+        auth.newCall(builder.build()).execute().use{r->
+            when(r.code){
+                204->requireNotNull(r.header("X-Registration")).also{require(it=="legacy" || it.toLongOrNull()!=null)}
+                403->"required"
+                410->"revoked"
+                422->"invalid"
+                else->error("Service unavailable")
+            }
+        }
     }
     suspend fun <T> fetch(feed:String,old:Snapshot909<T>?,parse:(com.google.gson.JsonArray)->T):Snapshot909<T> =
         withContext(Dispatchers.IO) {
@@ -179,7 +202,8 @@ internal class LiveTraffic909(context:Context) {
     var warning by mutableStateOf<String?>(null)
     val blocked get()=enabled && !outside && impact?.blocked==true
     var device by mutableStateOf("")
-    val visible get()=enabled && !outside && fixAvailable
+    val registration=Registration911(prefs,client)
+    val visible get()=registration.state !in listOf("required","revoked") && enabled && !outside && fixAvailable
     val ready get()=visible && connected && covered && speeds.valid(now) && incidents.valid(now)
     val displayNetwork get()=if(visible && fresh909(speeds.time,now,900000)) speeds.data else null
     val sites get()=if(!visible)emptyList() else
@@ -192,7 +216,13 @@ internal class LiveTraffic909(context:Context) {
     }
     suspend fun deviceId()=withContext(Dispatchers.IO) { runCatching{Identity909.fingerprint()}.getOrDefault("") }
     suspend fun follow(active:()->Boolean)=coroutineScope {
-        launch{device=deviceId()}
+        launch{
+            device=deviceId()
+            while(isActive){
+                if(device.isNotBlank() && connected && enabled && active())registration.check(device)
+                delay(1000)
+            }
+        }
         launch{while(isActive){if(connected && visible && active())speeds.refresh(client); delay(1000)}}
         launch{while(isActive){if(connected && visible && active())incidents.refresh(client); delay(1000)}}
     }

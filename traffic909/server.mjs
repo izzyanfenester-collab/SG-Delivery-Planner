@@ -1,3 +1,4 @@
+import {registry} from './registry.mjs'
 // Single-instance shared cache. Only this process knows the upstream credential.
 import {createServer} from 'node:http'
 import {createHash, createPublicKey, verify} from 'node:crypto'
@@ -102,7 +103,7 @@ export function cache({secret, get = fetch, now = Date.now}) {
   return {read,stats}
 }
 
-export function authorizer(allowed, now=Date.now) {
+export function authorizer(allowed, now=Date.now,lookup=null) {
   const replays = new Map(), clients = new Map()
   function limit(id, max) {
     const t = now()
@@ -121,16 +122,25 @@ export function authorizer(allowed, now=Date.now) {
     try {
       const pub = Buffer.from(h['x-device'],'base64url')
       const fp = hash(pub)
-      if (!allowed.has(fp)) return 403
+      if (!lookup && !allowed.has(fp)) return 403
       if (!limit(fp,24)) return 429
       const time = h['x-time'], nonce = h['x-nonce']
       check(/^\d{13}$/.test(time) && Math.abs(now()-Number(time)) < 90000 && /^[a-f0-9]{32}$/.test(nonce))
       const pk = createPublicKey({key:pub,type:'spki',format:'der'})
       check(pk.asymmetricKeyDetails?.namedCurve === 'prime256v1')
-      check(verify('sha256',Buffer.from(['GET',path,time,nonce].join('\n')),pk,Buffer.from(h['x-proof'],'base64url')))
+      const activating=path==='/v1/activate'
+      const code=activating?h['x-activation']:null
+      const payload=activating?['POST',path,time,nonce,hash(code)]:['GET',path,time,nonce]
+      check(verify('sha256',Buffer.from(payload.join('\n')),pk,Buffer.from(h['x-proof'],'base64url')))
       for (const [key,end] of replays) if (end <= now()) replays.delete(key)
       check(!replays.has(fp+nonce))
       replays.set(fp+nonce, now()+180000)
+      if(lookup)return lookup(fp,allowed.has(fp),code).then(state=>{
+        if(state==='revoked')return 410
+        if(state==='invalid')return 422
+        if(state==='required')return 403
+        return {state}
+      }).catch(()=>503)
       return 200
     } catch { return 401 }
   }
@@ -140,12 +150,19 @@ export function service(store, authorize) {
   return createServer({maxHeaderSize:4096,requestTimeout:10000},async (req,res) => {
     const end = status => res.writeHead(status).end()
     res.setHeader('cache-control','no-store')
-    if (req.method !== 'GET' || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0)) return end(405)
+    const activation=req.url==='/v1/activate'
+    const registration=req.url==='/v1/registration'
+    if (req.method !== (activation?'POST':'GET') || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0)) return end(405)
     if (req.url === '/health') return end(204)
     const feed = req.url.match(/^\/v1\/(speeds|incidents|cameras)$/)?.[1]
-    if (!feed) return end(404)
-    const result = authorize(req.url,req.headers,req.socket.remoteAddress)
-    if (result !== 200) return end(result)
+    if (!feed && !activation && !registration) return end(404)
+    const result = await authorize(req.url,req.headers,req.socket.remoteAddress)
+    if (typeof result==='number' && result!==200)return end(result)
+    if(activation||registration){
+      if(!result.state)return end(503)
+      res.setHeader('X-Registration',result.state)
+      return end(204)
+    }
     try {
       const item = await store.read(feed)
       if (!item) return end(503)
@@ -171,8 +188,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   } else {
     const allowed = new Set((process.env.TRAFFIC_ALLOWED_KEYS || '').toLowerCase().split(/[,\s]+/).filter(v=>/^[0-9a-f]{64}$/.test(v)))
-    if (!allowed.size || !process.env.LTA_ACCOUNT_KEY) throw Error('Private server configuration required')
-    service(store,authorizer(allowed)).listen(Number(process.env.PORT || 10000),'0.0.0.0')
+    if (!process.env.LTA_ACCOUNT_KEY || !process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) throw Error('Private server configuration required')
+    service(store,authorizer(allowed,Date.now,registry())).listen(Number(process.env.PORT || 10000),'0.0.0.0')
     setInterval(()=>console.log('aggregate usage since startup',store.stats), 900000).unref()
   }
 }
