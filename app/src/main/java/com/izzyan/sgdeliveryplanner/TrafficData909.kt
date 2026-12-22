@@ -3,6 +3,8 @@ package com.izzyan.sgdeliveryplanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -149,6 +151,15 @@ internal class Feed909<T>(private val key:String,val interval:Long,private val p
     }
 }
 internal class LiveTraffic909(context:Context) {
+    private val connection=context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    var connected by mutableStateOf(false)
+        private set
+    fun updateConnection(){
+        connected=runCatching {
+            connection?.getNetworkCapabilities(connection.activeNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
+        }.getOrDefault(false)
+    }
     private val prefs=context.getSharedPreferences("traffic909",Context.MODE_PRIVATE)
     var enabled by mutableStateOf(prefs.getBoolean("enabled",true))
         private set
@@ -168,7 +179,7 @@ internal class LiveTraffic909(context:Context) {
     val blocked get()=enabled && !outside && impact?.blocked==true
     var device by mutableStateOf("")
     val visible get()=enabled && !outside && fixAvailable
-    val ready get()=visible && covered && speeds.valid(now) && incidents.valid(now)
+    val ready get()=visible && connected && covered && speeds.valid(now) && incidents.valid(now)
     val displayNetwork get()=if(visible && fresh909(speeds.time,now,900000)) speeds.data else null
     val sites get()=if(!visible)emptyList() else
         (if(fresh909(incidents.time,now,900000))incidents.data.orEmpty() else emptyList())+
@@ -181,7 +192,7 @@ internal class LiveTraffic909(context:Context) {
     suspend fun deviceId()=withContext(Dispatchers.IO) { runCatching{Identity909.fingerprint()}.getOrDefault("") }
     suspend fun follow(active:()->Boolean)=coroutineScope {
         launch{device=deviceId()}
-        launch{while(isActive){if(visible && active())speeds.refresh(client); delay(1000)}}
-        launch{while(isActive){if(visible && active())incidents.refresh(client); delay(1000)}}
+        launch{while(isActive){if(connected && visible && active())speeds.refresh(client); delay(1000)}}
+        launch{while(isActive){if(connected && visible && active())incidents.refresh(client); delay(1000)}}
     }
 }

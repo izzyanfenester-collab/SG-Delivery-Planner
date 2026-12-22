@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.*
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.*
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -59,7 +60,7 @@ internal fun TrafficLayer909(map:MapLibreMap?,ready:Boolean,live:LiveTraffic909)
     val style=if(ready)map?.style else null
     val scale909=LocalContext.current.resources.displayMetrics.density
     val network=live.displayNetwork
-    val stale=!live.speeds.valid(live.now)
+    val stale=!live.connected || !live.speeds.valid(live.now)
     val sites=live.sites
     LaunchedEffect(style,network,stale) {
         if(style==null)return@LaunchedEffect

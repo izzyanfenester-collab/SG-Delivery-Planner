@@ -239,7 +239,7 @@ internal fun NavigationMap(
 
     // Route annotations are recreated only when geometry/style actually changes,
     // NOT every time a traffic band or GPS speed sample changes.
-    LaunchedEffect(styleReady, session.route) {
+    LaunchedEffect(styleReady, session.route, session.live.blocked) {
         val native = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
         routeLine?.let { runCatching { native.removePolyline(it) } }
@@ -249,6 +249,7 @@ internal fun NavigationMap(
         routeOutline = null
         traveledLine = null
         lastPaintedProgress = Double.NaN
+        if(session.live.blocked)return@LaunchedEffect
         val frame = routeProgress.current()
         val smoothRemaining = NavigationRenderGeometry901.render(frame?.remaining ?: session.shape)
         traveledLine = refreshRouteSection(native, null, NavigationRenderGeometry901.render(frame?.traveled.orEmpty()),
@@ -399,7 +400,7 @@ internal fun NavigationMap(
         session.cameraDisplayedZoom = native.cameraPosition.zoom
         // Keep the route split tied to the same trusted puck boundary, but
         // avoid rebuilding a long polyline for sub-meter GPS noise.
-        if (frame != null && (lastPaintedProgress.isNaN() ||
+        if (!session.live.blocked && frame != null && (lastPaintedProgress.isNaN() ||
             abs(frame.progressedMeters - lastPaintedProgress) >= 0.75)) {
             val smoothRemaining = NavigationRenderGeometry901.render(frame.remaining)
             traveledLine = refreshRouteSection(native, traveledLine, NavigationRenderGeometry901.render(frame.traveled),

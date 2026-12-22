@@ -28,7 +28,7 @@ internal fun status909(live:LiveTraffic909):String {
         !live.enabled -> "LIVE TRAFFIC OFF"
         live.outside -> "OUTSIDE LTA COVERAGE"
         !live.fixAvailable || stamp<=0 -> "TRAFFIC UNAVAILABLE"
-        !live.speeds.valid(live.now) || !live.incidents.valid(live.now) -> "TRAFFIC OUTDATED · "+time909(stamp)
+        !live.connected || !live.speeds.valid(live.now) || !live.incidents.valid(live.now) -> "TRAFFIC OUTDATED · "+time909(stamp)
         !live.covered -> "OUTSIDE LTA COVERAGE"
         live.layerError -> "TRAFFIC LAYER UNAVAILABLE"
         else -> "LIVE TRAFFIC · Updated "+time909(stamp)
@@ -144,7 +144,7 @@ private fun stationary909(s:NavigationSession):Boolean {
     AlertDialog(onDismissRequest=close,containerColor=PremiumNavy,text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             val feed=if(camera)live.cameras else live.incidents
-            Incident909(site,metres,feed.time,!feed.valid(live.now))
+            Incident909(site,metres,feed.time,!live.connected || !feed.valid(live.now))
             if(camera){
                 Text("ID "+site.id+" · "+String.format(Locale.ENGLISH,"%.5f, %.5f",site.point.lat,site.point.lon),color=Color.White)
                 if(!stopped)Text("Park safely to view camera images.",color=PremiumGold)

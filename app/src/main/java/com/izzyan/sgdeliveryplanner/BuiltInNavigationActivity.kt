@@ -1102,7 +1102,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
         val personal=adaptiveEta.remainingSeconds(base,remainingMeters?:0.0,now)
         remainingSeconds=when {
             live.blocked -> null
-            live.ready && !offRoute -> maxOf(personal,base+(live.impact?.delay?:0.0))
+            live.ready && !offRoute && (live.impact?.delay?:0.0)>0 -> maxOf(personal,base+(live.impact?.delay?:0.0))
             else -> personal
         }
     }
@@ -1135,6 +1135,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
             val now=SystemClock.elapsedRealtime()
             val fix=latestReliableFix
             live.now=System.currentTimeMillis()
+            if(live.enabled)live.updateConnection()
             live.fixAvailable=fix!=null && now-fix.timeMs in 0..5000 && fix.accuracy<=30 && !arrived
             live.outside=fix!=null && !inSg909(fix.point)
             val net=live.speeds.data
@@ -1156,7 +1157,7 @@ internal class NavigationSession(private val context: Context, initialDestinatio
                         live.impact=null
                         live.warning=null
                     }
-                    if(!live.visible)lastPoint=null
+                    if(!live.visible || !live.enabled)lastPoint=null
                     if(wasReady)updateEta909(now)
                     wasReady=false
                 }
