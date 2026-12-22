@@ -87,8 +87,8 @@ internal class TrafficClient909 {
         auth.newCall(builder.build()).execute().use{r->
             when(r.code){
                 204->requireNotNull(r.header("X-Registration")).also{require(it=="legacy" || it.toLongOrNull()!=null)}
-                403->"required"
-                410->"revoked"
+                403->"required".also{require(r.header("X-Registration")==it)}
+                410->"revoked".also{require(r.header("X-Registration")==it)}
                 422->"invalid"
                 else->error("Service unavailable")
             }

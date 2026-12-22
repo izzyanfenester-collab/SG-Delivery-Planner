@@ -218,6 +218,7 @@ jobs:
       - name: Enable emulator
         run: |
           sudo chown "$USER" /dev/kvm
+          df -h /
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -238,7 +239,8 @@ jobs:
           apk=dist/SG-Delivery-B911-Testing.apk
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/test.p12" --ks-pass env:PASS --ks-key-alias sgtesting --out "$apk" "$RUNNER_TEMP/before.apk"
           "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
-          test -n "$PIN" && grep -Fx "Signer #1 certificate SHA-256 digest: $PIN" dist/signing-verification.txt
+          test -n "$PIN"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $PIN" dist/signing-verification.txt
           echo "SIGNED911=true" >> "$GITHUB_ENV"
           (cd dist && sha256sum SG-Delivery-B911-Testing.apk > SG-Delivery-B911-Testing.apk.sha256)
       - uses: actions/upload-artifact@v4

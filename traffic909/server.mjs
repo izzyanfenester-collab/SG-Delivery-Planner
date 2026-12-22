@@ -157,6 +157,8 @@ export function service(store, authorize) {
     const feed = req.url.match(/^\/v1\/(speeds|incidents|cameras)$/)?.[1]
     if (!feed && !activation && !registration) return end(404)
     const result = await authorize(req.url,req.headers,req.socket.remoteAddress)
+    if(result===403 && registration)res.setHeader("X-Registration","required")
+    if(result===410 && registration)res.setHeader("X-Registration","revoked")
     if (typeof result==='number' && result!==200)return end(result)
     if(activation||registration){
       if(!result.state)return end(503)
