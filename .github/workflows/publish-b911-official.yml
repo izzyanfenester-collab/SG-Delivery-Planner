@@ -1,0 +1,260 @@
+name: Publish SG Delivery B911 Official
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-b911-official.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sg-delivery-b911-official
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Verify B908 Official and execute backend simulations
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 96d7861e637d2c84a44a942045a64acbcc9c16db HEAD
+          test "$(git rev-parse v1.4.97-b908^{commit})" = "96d7861e637d2c84a44a942045a64acbcc9c16db"
+          git merge-base --is-ancestor 2838b8da8dbca477b2bccb6919d4d8f19bb6022b HEAD
+          git merge-base --is-ancestor 8c34eb1dba719c442d46092fcab50bc931fe2db8 HEAD
+          git diff --exit-code 0446544b738fd3d80e1f34f0652ce4690149b277 HEAD -- . ':(exclude)app/build.gradle.kts' ':(exclude).github/workflows/publish-b911-official.yml'
+          docker run -d --name registry911 redis:7-alpine
+          node --test traffic909/*.test.mjs | tee backend-results.txt
+          curl -fsSL --retry 3 'https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.97-b908/SG-Delivery-B908-Official.apk' -o "$RUNNER_TEMP/B908.apk"
+          echo "1719b69a78183a82c343b3d5475f61b5b3243b96a7b3ab9ecbd583b14fd67428  $RUNNER_TEMP/B908.apk" | sha256sum -c -
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Fetch pinned archived voice fixtures for regression tests only
+        uses: actions/download-artifact@v4
+        with:
+          name: B907-GPS-Road-Names-Testing-APK
+          run-id: 50585873347
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline907
+      - name: Check pinned commit and APK before restoring unchanged assets
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/baseline907/commit.txt")" = "9889be68e0d845d3b888831c2839f204ece5ab13"
+          cp "$RUNNER_TEMP/baseline907/SG-Delivery-B907-Testing.apk" "$RUNNER_TEMP/B907.apk"
+          echo "2817729b26dbacd3f54bb5a40d11fd2ec4f6a749a7e07269646fa759ac61b721  $RUNNER_TEMP/B907.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          for apk in ('B908.apk','B907.apk'):
+              with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/apk) as z:
+                  assert z.testzip() is None
+                  names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+                  for n in names:
+                      if (apk=='B907.apk') != n.startswith('assets/voicepacks/'):
+                          continue
+                      assert '..' not in Path(n).parts
+                      p=Path('app/src/main')/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B908 postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print('B908 assets and regression fixtures verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
+              fi
+            done
+            unzip -tq "$a-$v.jar"
+          done
+      - name: Run full tests lint and build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b907-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B907 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
+          }
+          GRADLE
+          # Full unit tests, lint and debug compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
+          fi
+          # Keep historical recordings available only during baseline regression tests.
+          # Strip them before packaging; B908 runtime uses the text-only Kotlin catalogue.
+          rm -rf app/src/main/assets/voicepacks
+          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleRelease
+      - name: Sign and verify the B911 Official upgrade
+        env:
+          SG_DELIVERY_KEYSTORE_BASE64: ${{ secrets.SG_DELIVERY_KEYSTORE_BASE64 }}
+          SG_DELIVERY_KEYSTORE_PASSWORD: ${{ secrets.SG_DELIVERY_KEYSTORE_PASSWORD }}
+          SG_DELIVERY_KEY_ALIAS: ${{ secrets.SG_DELIVERY_KEY_ALIAS }}
+          SG_DELIVERY_KEY_PASSWORD: ${{ secrets.SG_DELIVERY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/b911.jks" "$RUNNER_TEMP/b911-aligned.apk"' EXIT
+          printf '%s' "$SG_DELIVERY_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/b911.jks"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist
+          apk=dist/SG-Delivery-B911-Official.apk
+          "$bt/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/b911-aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/b911.jks" --ks-key-alias "$SG_DELIVERY_KEY_ALIAS" --ks-pass env:SG_DELIVERY_KEYSTORE_PASSWORD --key-pass env:SG_DELIVERY_KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$apk" "$RUNNER_TEMP/b911-aligned.apk"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/B908.apk" > "$RUNNER_TEMP/b908-cert.txt"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          for f in "$RUNNER_TEMP/b908-cert.txt" dist/signing-verification.txt; do
+            grep -F 'Signer #1 certificate SHA-256 digest: b70d1c964fb4e59c6bc44aee694e25dd893fa77eb877a4b29646cf33786e3e99' "$f"
+          done
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner' versionCode='121' versionName='1.5.00-b911'" dist/badging.txt
+          if grep -q application-debuggable dist/badging.txt; then exit 1; fi
+          grep -F "application-label:'SG Delivery'" dist/badging.txt
+          "$bt/aapt" dump badging "$RUNNER_TEMP/B908.apk" > "$RUNNER_TEMP/b908-badging.txt"
+          grep -F "package: name='com.izzyan.sgdeliveryplanner' versionCode='118' versionName='1.4.97-b908'" "$RUNNER_TEMP/b908-badging.txt"
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B908.apk') as base, zipfile.ZipFile('dist/SG-Delivery-B911-Official.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert assets(base)==assets(new) and not any(n.startswith('assets/voicepacks/') for n in new.namelist())
+              assert all(base.read(n)==new.read(n) for n in assets(new))
+              assert all(b'LTA_ACCOUNT_KEY' not in new.read(n) and b'AccountKey' not in new.read(n) for n in new.namelist() if n.endswith('.dex'))
+              print(f'All {len(assets(new))} B908 Official assets match exactly.')
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(base)==abis(new)
+              db=Path('app/build/generated/ksp/release/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (base,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = Path("app/build/test-results/testDebugUnitTest")
+          results = [ET.parse(p).getroot() for p in tests.glob("TEST-*.xml")]
+          assert results
+          suites = {s.attrib["name"].split(".")[-1]:s for s in results}
+          totals = {k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")}
+          print("Unit test totals", totals)
+          assert int(suites["NavigationSpeech908Test"].attrib["tests"]) == 4
+          assert "TrafficLogic909Test" in suites and "TrafficUi909Test" in suites
+          assert "TrafficRouting909Test" in suites
+          assert totals["tests"] >= 817 and not any(totals[k] for k in ("errors","failures","skipped"))
+          postal = suites["DeliveryReportPostal906Test"].findtext("system-out","")
+          assert "B906 postal-only text checks: 90" in postal
+          for n,code in [(1,"544311"),(2,"681234"),(10,"012345"),(25,"750321"),(50,"820456")]:
+              assert f"B906 stop={n} postal={code} preview=history=share pixelsOutsideHeader=unchanged" in postal
+              for name in ("Delivery-Report-", "Original-"):
+                  image = Path("app/build/reports/b906")/(name+code+".png")
+                  assert image.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          print(postal)
+          import csv
+          assert "RoadGuidance907Test" in suites and "NavigationPanel907Test" in suites
+          replay = Path("app/build/reports/b907")
+          with (replay/"timing.csv").open() as f:
+              events=list(csv.DictReader(f))
+          assert len(events)==126
+          for n in range(0,len(events),6):
+              assert [int(row["targetM"]) for row in events[n:n+6]]==[5000,2000,1000,500,200,50]
+          assert all(row["nameSpeech"] and abs(float(row["simulatedStartM"])-int(row["targetM"]))<8 for row in events)
+          assert (replay/"SG-Delivery-B907-GPS-Panel.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          for m in (50,200):
+              assert (replay/f"Panda-{m}.wav").read_bytes().startswith(b"RIFF")
+          print("126 named replay events and native GPS panel passed.")
+          import hashlib
+          rows = sorted(line for line in suites["VoiceTiming905Test"].findtext("system-out","").splitlines() if line.startswith("VOICE905|"))
+          assert len(rows)==172
+          assert hashlib.sha256(("\n".join(rows)+"\n").encode()).hexdigest()=="9e91bc97e2f1f04fdf551603b3aa5a7aa911361467b6f0649f42c7961f8d1092"
+          print("All 172 B905 GPS replay events matched.")
+          PY
+          git rev-parse HEAD > dist/commit.txt
+          (cd dist && sha256sum SG-Delivery-B911-Official.apk > SG-Delivery-B911-Official.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B911-Official-verification
+          path: |
+            dist/signing-verification.txt
+            dist/badging.txt
+            dist/SG-Delivery-B911-Official.apk.sha256
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+      - name: Publish latest stable release for in-app updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GH_REPO=izzyanfenester-collab/SG-Delivery-Planner
+          tag=v1.5.00-b911
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.4.97-b908
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" dist/SG-Delivery-B911-Official.apk dist/SG-Delivery-B911-Official.apk.sha256 --target "$GITHUB_SHA" --latest --title 'SG Delivery Build 911 Official' --notes 'Live Traffic with route colours, islandwide overlay and one-time device activation. Back up History and Payment before updating Official in place. TESTING uses separate app storage and registration.'
+          gh api "repos/$GH_REPO/releases/latest" > "$RUNNER_TEMP/b911-release.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" '(.tag_name == $tag) and (.target_commitish == $sha) and (.draft == false) and (.prerelease == false) and any(.assets[]; .name == "SG-Delivery-B911-Official.apk" and .state == "uploaded" and .size > 1000000) and any(.assets[]; .name == "SG-Delivery-B911-Official.apk.sha256" and .state == "uploaded")' "$RUNNER_TEMP/b911-release.json"

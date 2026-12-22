@@ -242,6 +242,8 @@ internal object NavigationSpeech908 {
     }
 
     fun sentence(phrase: VoicePhrase, transcript: (String) -> String?): String? {
+        if(phrase.key.startsWith("lta-") && phrase.parts.singleOrNull()?.clip=="lta909")
+            return phrase.parts.first().description.takeIf { it.isNotBlank() }
         var line = buildString {
             for ((i, part) in phrase.parts.withIndex()) {
                 val text = fragment(part, transcript) ?: return null

@@ -95,6 +95,27 @@ class Camera872PlaybackTest {
         assertTrue(audio.play(b.phrase));spinUntil{audio.isPlaybackStarted}
         assertEquals(b.phrase.key,audio.activePhraseKey)
     }
+    @Test fun traffic909CannotDelayACameraAlertOrFinalTurn() {
+        val traffic=VoicePhrase("lta-ACCIDENT",VoicePriority.CHARACTER,
+            listOf(VoicePart("lta909",Kind909.ACCIDENT.alert)))
+        val camera=cue(CameraVoicePlanner865(),camera("TRAFFIC")).phrase
+        val turn=VoicePhrase("step-final",VoicePriority.CRITICAL,listOf(VoicePart("turn_right","Turn right")))
+        val events=mutableListOf<PandaPlaybackEvent866>()
+        assertTrue(audio.play(traffic){events+=it})
+        spinUntil{audio.isPlaybackStarted}
+        assertTrue(audio.play(camera))
+        assertTrue(events.any{it.state==PandaPlaybackState866.INTERRUPTED})
+        assertFalse(audio.play(traffic))
+        assertTrue(audio.play(turn))
+        assertFalse(audio.play(traffic))
+        spinUntil{audio.isPlaybackStarted}
+        assertEquals(turn.key,audio.activePhraseKey)
+        audio.stop("test-reroute")
+        events.clear()
+        assertTrue(audio.play(traffic,stillRelevant={false}){events+=it})
+        spinUntil{events.any{it.state==PandaPlaybackState866.CANCELLED}}
+        assertFalse(events.any{it.state==PandaPlaybackState866.STARTED})
+    }
     @Test fun cameraPassedDuringPreparationIsCancelledBeforeStartAndNotMarkedPlayed() {
         val p=CameraVoicePlanner865();val c=cue(p,camera("STALE"))
         val events=mutableListOf<PandaPlaybackEvent866>()

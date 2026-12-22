@@ -119,6 +119,37 @@ internal class ValhallaClient(
         }
         error(ROUTE_UNAVAILABLE)
     }
+    suspend fun alternatives909(origin:GpsPoint,target:GpsPoint,heading:Float?,
+        closures:List<GpsPoint>):List<NavigationRouteResult> = withContext(Dispatchers.IO) {
+        val body=com.google.gson.JsonParser.parseString(valhallaRequest(origin,target,heading)).asJsonObject
+        body.addProperty("alternates",2)
+        if(closures.isNotEmpty())body.add("exclude_locations",JsonArray().apply {
+            for(p in closures.take(12))add(JsonObject().apply{addProperty("lat",p.lat);addProperty("lon",p.lon)})
+        })
+        val request=Request.Builder().url(endpoint)
+            .header("X-Client-Id","runner-route-planning-personal")
+            .header("User-Agent","RunnerRoutePlanning/1.2 personal navigation")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        client.newCall(request).awaitResponse().use { reply ->
+            if(reply.code==429)throw NavigationRateLimited(
+                (reply.header("Retry-After")?.toLongOrNull()?.coerceIn(1L,600L)?:60L)*1000)
+            if(!reply.isSuccessful)throw IOException(ROUTE_UNAVAILABLE)
+            val root=com.google.gson.JsonParser.parseString(reply.body!!.string()).asJsonObject
+            require(root["code"].asString=="Ok")
+            root.getAsJsonArray("routes").take(3).mapNotNull { option ->
+                runCatching {
+                    val json=JsonObject().apply{
+                        addProperty("code","Ok")
+                        add("routes",JsonArray().apply{add(option)})
+                        root["waypoints"]?.let{add("waypoints",it)}
+                    }.toString()
+                    val parsed=parseNavigationRoute(json,origin,target)
+                    NavigationRouteResult(parsed,NavigationPanelSigns.metadata(json),decodeNavigationGeometry(parsed.geometry),
+                        VisualGuidanceRoute885.parse(json,parsed))
+                }.getOrNull()
+            }.distinctBy { it.route.geometry }
+        }
+    }
     private class RoutingRejected : IOException()
 }
 
