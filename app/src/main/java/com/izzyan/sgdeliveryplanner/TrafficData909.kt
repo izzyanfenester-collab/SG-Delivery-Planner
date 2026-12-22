@@ -52,7 +52,7 @@ private object Identity909 {
 internal data class Snapshot909<T>(val data:T,val time:Long,val etag:String,val count:Int)
 internal class TrafficClient909 {
     private val http=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .readTimeout(85,TimeUnit.SECONDS).callTimeout(100,TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
+        .readTimeout(210,TimeUnit.SECONDS).callTimeout(260,TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
     private var url=""
     private var until=0L
     @Synchronized private fun server():String {
@@ -83,7 +83,7 @@ internal class TrafficClient909 {
                 val tag=r.header("ETag")!!
                 require(stamp>0 && stamp<=System.currentTimeMillis()+5000 && stamp>=(old?.time?:0L))
                 if(r.code==304 && old!=null && old.etag==tag && old.count==count)return@withContext old.copy(time=stamp)
-                require(r.code==200 && count in 0..100000)
+                require(r.code==200 && count in 0..300000)
                 val source=r.body!!.source()
                 require(!source.request(24000001))
                 val rows=JsonParser.parseString(source.readUtf8()).asJsonArray
@@ -143,7 +143,8 @@ internal class Feed909<T>(private val key:String,val interval:Long,private val p
             retry=15000L
             next=time+interval
         } catch(e:CancellationException){throw e}
-        catch(_:Exception) {
+        catch(e:Exception) {
+            android.util.Log.w("Traffic909", "Refresh failed: $key (${e.javaClass.simpleName})")
             failed=true
             next=System.currentTimeMillis()+retry
             retry=(retry*2).coerceAtMost(interval)
