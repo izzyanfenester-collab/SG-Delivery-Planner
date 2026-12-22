@@ -141,7 +141,11 @@ internal fun evaluate909(edges:List<Edge909>,net:Network909,events:List<Site909>
     val closures=mutableSetOf<GpsPoint>()
     var uncertain=false
     for(edge in edges) {
-        if(edge.norm<1)continue
+        // Even a sub-metre edge advances the route. Its heading alone is too noisy for matching.
+        if(edge.norm<1){
+            ahead+=edge.norm
+            continue
+        }
         val raw=net.around(edge.a,edge.b)
         val candidates=raw.mapNotNull { link ->
             if(link.level==Flow909.UNKNOWN)null else edge.overlap(link)?.let { it to link }

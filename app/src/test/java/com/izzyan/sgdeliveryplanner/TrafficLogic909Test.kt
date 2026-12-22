@@ -122,4 +122,11 @@ class TrafficLogic909Test {
         assertNull(pick(current.copy(uncertain=true)))
         assertNull(pick(current.copy(matched=0.0)))
     }
+    @Test fun subMetreEdgesCountTowardsProgressWithoutAddingSpeedDelay(){
+        val small=Edge909(a,a.copy(lon=a.lon+.000005),"PIE",.04)
+        val score=evaluate909(listOf(small,route),net,emptyList(),50.04)
+        assertTrue(small.norm in 0.5..0.6)
+        assertEquals(route.norm+small.norm,score.distance,.0001)
+        assertEquals(route.norm,score.matched,.0001)
+    }
 }

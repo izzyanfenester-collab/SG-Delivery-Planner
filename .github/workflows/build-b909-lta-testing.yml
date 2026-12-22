@@ -178,7 +178,8 @@ jobs:
           print("Unit test totals", totals)
           assert int(suites["NavigationSpeech908Test"].attrib["tests"]) == 4
           assert "TrafficLogic909Test" in suites and "TrafficUi909Test" in suites
-          assert totals["tests"] >= 812 and not any(totals[k] for k in ("errors","failures","skipped"))
+          assert "TrafficRouting909Test" in suites
+          assert totals["tests"] >= 817 and not any(totals[k] for k in ("errors","failures","skipped"))
           postal = suites["DeliveryReportPostal906Test"].findtext("system-out","")
           assert "B906 postal-only text checks: 90" in postal
           for n,code in [(1,"544311"),(2,"681234"),(10,"012345"),(25,"750321"),(50,"820456")]:
