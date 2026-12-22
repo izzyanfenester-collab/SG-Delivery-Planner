@@ -53,13 +53,13 @@ export function cache({secret, get = fetch, now = Date.now}) {
     check(secret && feeds.has(feed))
     const records = new Map()
     const start = now()
-    const signal = AbortSignal.timeout(75000)
+    const signal = AbortSignal.timeout(180000)
     for (let skip = 0; ; skip += 500) {
-      check(skip < 100000)
+      if (skip >= 300000) throw Error('pagination_limit')
       const path = root + feeds.get(feed)[0] + (skip ? '?$skip=' + skip : '')
       stats.pages++
       const reply = await get(path,{signal, redirect:'error',headers:{AccountKey:secret,Accept:'application/json'}})
-      check(reply.status === 200)
+      if (reply.status !== 200) throw Error('upstream_http_' + reply.status)
       const {value:rows} = await reply.json()
       check(Array.isArray(rows) && rows.length <= 500)
       const before = records.size
@@ -90,7 +90,9 @@ export function cache({secret, get = fetch, now = Date.now}) {
       slot.due = snapshot.when + feeds.get(feed)[1]
       stats.completed++
       return snapshot
-    }).catch(() => {
+    }).catch(error => {
+      const reason = /^(pagination_limit|upstream_http_\d{3}|Invalid response)$/.test(error.message) ? error.message : (error.name === 'TimeoutError' ? 'timeout' : 'fetch_or_parse_error')
+      console.warn('traffic refresh failed', feed, reason)
       stats.failures++
       slot.due = now() + Math.min(feeds.get(feed)[1], 15000 * 2 ** Math.min(slot.strikes++,5))
       return slot.snapshot
