@@ -1,0 +1,19 @@
+name: SG Delivery Admin verification
+on:
+  push:
+    branches: [feature/build-909-lta-live-traffic-testing]
+    paths: ['traffic909/**', '.github/workflows/admin-verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server redis-tools
+          redis-cli ping || redis-server --daemonize yes
+          CI_REDIS_TEST=yes node --test traffic909/*.test.mjs

@@ -1,3 +1,5 @@
+import {panel} from './admin.mjs'
+import {redis} from './registry.mjs'
 import {registry,checkRegistry} from './registry.mjs'
 // Single-instance shared cache. Only this process knows the upstream credential.
 import {createServer} from 'node:http'
@@ -146,10 +148,11 @@ export function authorizer(allowed, now=Date.now,lookup=null) {
   }
 }
 
-export function service(store, authorize) {
+export function service(store, authorize, handleAdmin=null) {
   return createServer({maxHeaderSize:4096,requestTimeout:10000},async (req,res) => {
     const end = status => res.writeHead(status).end()
     res.setHeader('cache-control','no-store')
+    if(handleAdmin && req.url.startsWith('/admin'))return handleAdmin(req,res)
     const activation=req.url==='/v1/activate'
     const registration=req.url==='/v1/registration'
     if (req.method !== (activation?'POST':'GET') || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0)) return end(405)
@@ -192,7 +195,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const allowed = new Set((process.env.TRAFFIC_ALLOWED_KEYS || '').toLowerCase().split(/[,\s]+/).filter(v=>/^[0-9a-f]{64}$/.test(v)))
     if (!process.env.LTA_ACCOUNT_KEY || !process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) throw Error('Private server configuration required')
     try{await checkRegistry()}catch{console.error('SG911 registry preflight failed');process.exit(1)}
-    service(store,authorizer(allowed,Date.now,registry())).listen(Number(process.env.PORT || 10000),'0.0.0.0')
+    const lookup=registry(),seen=new Map()
+    async function tracked(fp,legacy,code){
+      const state=await lookup(fp,legacy,code)
+      const now=Date.now()
+      if((state==='legacy'||/^\d{13}$/.test(state))&&now-(seen.get(fp)||0)>300000){
+        seen.set(fp,now)
+        redis('SET','sg911:seen:'+fp,String(now)).catch(()=>seen.delete(fp))
+      }
+      return state
+    }
+    service(store,authorizer(allowed,Date.now,tracked),panel(allowed)).listen(Number(process.env.PORT || 10000),'0.0.0.0')
     setInterval(()=>console.log('aggregate usage since startup',store.stats), 900000).unref()
   }
 }

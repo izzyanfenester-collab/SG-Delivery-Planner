@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ms"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SG Delivery · Admin</title>
+<style nonce="NONCE">
+*{box-sizing:border-box}body{margin:0;background:#081629;color:#f8fafc;font:16px/1.55 system-ui,sans-serif}
+main{max-width:800px;margin:auto;padding:26px 16px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #344560;padding-bottom:18px;color:#ffd47a;letter-spacing:.1em;font-size:14px}
+b,small{display:block}small,p{color:#b8c9df}h1{font-size:28px;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 12px}
+section,article,.stats div{background:#112844;border:1px solid #284261;padding:18px;border-radius:16px;margin:14px 0}
+button,a,input{border:0;border-radius:10px;padding:12px 15px;min-height:44px;font:600 14px system-ui;cursor:pointer;text-decoration:none}
+button,a{display:inline-block;color:#0d1e33;background:#ffd47a}button.alt{background:#213c5b;color:#e1edff}
+button.danger{background:#412535;color:#ffb6b6}button:disabled{opacity:.5}input{font-size:16px;min-width:0;flex:1;background:#091a30;color:white;border:1px solid #59718f}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.stats div{margin:0;padding:12px}.stats b{font-size:26px;color:#ffda8d}
+code{display:block;overflow-wrap:anywhere;color:#ffd47a;font-size:clamp(13px,3.6vw,18px);user-select:all}
+article b{overflow-wrap:anywhere;max-width:100%}article small{margin:8px 0 14px}.active{color:#75e6bb}.blocked,#msg{color:#ffbaba}
+[hidden]{display:none!important}@media(max-width:540px){.stats{grid-template-columns:1fr 1fr}form>*{width:100%;flex:auto}}
+</style>
+<body data-mode="MODE"><main>
+<header><strong>SG DELIVERY &nbsp; / &nbsp; ADMIN</strong><button class="alt" id="logout" hidden>Log keluar</button></header>
+<h1>Akses Live Traffic</h1><p id="msg" role="alert"></p>
+<section id="gate"><h2>Log masuk pentadbir</h2><p id="note">Gunakan akaun GitHub pemilik SG Delivery.</p><a id="login" hidden href="/admin/login">Log masuk dengan GitHub</a></section>
+<div id="dashboard" hidden>
+<div class="stats" id="stats"></div>
+<section><h2>Kod pengaktifan</h2>
+<form class="row" id="form"><input required maxlength="60" aria-label="Nama runner" placeholder="Nama runner" id="runner" autocomplete="off"><button id="generate">Generate Code</button></form>
+<p>Satu kod untuk satu peranti. Sah selama 15 minit.</p>
+<div hidden id="result"><b id="forName"></b><code id="code"></code><p id="timer"></p>
+<div class="row"><button id="copy">Copy</button><button class="alt" id="share">Share WhatsApp</button></div></div></section>
+<div class="row"><h2>Peranti runner</h2><button id="refresh" class="alt">Muat semula</button></div>
+<small>Waktu Malaysia · Aktiviti dikemas kini kira-kira setiap 5 minit.</small>
+<div id="devices"></div></div></main>
+<script nonce="NONCE">
+const $=id=>document.getElementById(id),mode=document.body.dataset.mode
+const el=(tag,text,cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+const date=t=>t?new Date(Number(t)).toLocaleString('en-GB',{timeZone:'Asia/Kuala_Lumpur',dateStyle:'medium',timeStyle:'short'}):'—'
+async function api(path,data={}){
+ const r=await fetch('/admin/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(r.status===401)location.replace('/admin')
+ if(!r.ok)throw Error()
+ return r.json()
+}
+async function task(fn){
+ $('msg').textContent=''
+ try{await fn()}catch{$('msg').textContent='Permintaan gagal. Muat semula untuk semak status.';window.scrollTo(0,0)}
+}
+function clear(){ $('result').hidden=true;$('code').textContent='';clearInterval(tick) }
+let tick
+async function refresh(){
+ const {devices,pending}=await api('list')
+ const disabled=devices.filter(d=>d.status==='Revoked').length
+ $('stats').replaceChildren()
+ for(const [k,v] of Object.entries({'Berdaftar':devices.length,'Aktif':devices.length-disabled,'Disekat':disabled,'Kod menunggu':pending})){
+  const box=el('div','');box.append(el('small',k),el('b',v));$('stats').append(box)
+ }
+ $('devices').textContent=devices.length?'':'Belum ada peranti berdaftar.'
+ for(const {id,name,status,date:since,last} of devices){
+  const card=el('article',''),top=el('div','','row'),buttons=el('div','','row'),blocked=status==='Revoked'
+  top.append(el('b',name||'Tanpa nama'),el('span',status,blocked?'blocked':'active'))
+  card.append(top,el('code',id.slice(0,8)+'…'+id.slice(-8)),el('small','Aktivasi '+date(since)+' · Aktif terakhir '+date(last)),buttons)
+  const edit=el('button','Edit nama','alt')
+  edit.onclick=()=>{const n=prompt('Nama runner',name||'');if(n?.trim())task(async()=>{await api('name',{id,name:n});await refresh()})}
+  buttons.append(edit)
+  if(!blocked){
+   const revoke=el('button','Revoke Access','danger')
+   revoke.onclick=()=>{if(confirm('Sekat '+(name||'peranti')+' ('+id.slice(-8)+')? Kod baharu tidak boleh membuka sekatan ini.'))task(async()=>{await api('revoke',{id});await refresh()})}
+   buttons.append(revoke)
+  }
+  $('devices').append(card)
+ }
+}
+$('form').onsubmit=async e=>{
+ e.preventDefault()
+ const name=$('runner').value.trim()
+ if(!name||(!$('result').hidden&&!confirm('Kod sebelumnya masih sah sehingga digunakan atau tamat. Jana kod lain?')))return
+ $('generate').disabled=true
+ await task(async()=>{
+  const start=Date.now(),{code}=await api('issue',{name})
+  clear();$('code').textContent=code;$('forName').textContent=name;$('result').hidden=false;$('copy').textContent='Copy'
+  function clock(){const s=Math.ceil((start+900000-Date.now())/1000);if(s<=0)return clear()
+   $('timer').textContent='Baki '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' · Salin sebelum tutup halaman.'}
+  tick=setInterval(clock,1000);clock();await refresh()
+ })
+ $('generate').disabled=false
+}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('code').textContent);$('copy').textContent='Disalin ✓'}catch{$('copy').textContent='Tekan lama pada kod'}}
+$('share').onclick=async()=>{
+ const text='SG Delivery • Live Traffic\nMasukkan kod ini dan tekan Activate. Sah 15 minit dari waktu dijana.\n'+$('code').textContent
+ if(navigator.share){try{await navigator.share({text})}catch{}}
+ else window.open('https://wa.me/?text='+encodeURIComponent(text),'_blank','noopener,noreferrer')
+}
+$('logout').onclick=()=>task(async()=>{await api('logout');location.replace('/admin')})
+$('refresh').onclick=()=>task(refresh)
+if(mode==='open'){
+ $('gate').hidden=true;$('dashboard').hidden=$('logout').hidden=false;task(refresh)
+ setTimeout(()=>location.replace('/admin'),3600000)
+}else if(mode==='login'){
+ $('login').hidden=false
+ if(location.search)$('msg').textContent='Log masuk gagal. Semak akaun GitHub dan cuba lagi.'
+}else $('note').textContent='Panel dikunci sehingga konfigurasi GitHub OAuth selesai.'
+window.onpageshow=e=>{if(e.persisted)location.reload()}
+</script></body></html>

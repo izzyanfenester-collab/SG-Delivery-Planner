@@ -18,6 +18,11 @@ export const redeem=`
 local old=redis.call('GET',KEYS[1])
 if old then return old end
 if redis.call('GET',KEYS[2])~='issued' then return 'invalid' end
+local label=redis.call('GET',KEYS[3])
+if label then
+  redis.call('SET',KEYS[4],label)
+  redis.call('DEL',KEYS[3])
+end
 redis.call('SET',KEYS[1],ARGV[1])
 redis.call('DEL',KEYS[2])
 return ARGV[1]`
@@ -27,7 +32,7 @@ export function registry(run=redis){
     let value
     if(!legacy && code){
       if(!/^[a-f0-9]{32}$/.test(code))return 'invalid'
-      value=await run('EVAL',redeem,2,key(fp),ticket(code),String(Date.now()))
+      value=await run('EVAL',redeem,4,key(fp),ticket(code),"sg911:label:"+digest(code),"sg911:name:"+fp,String(Date.now()))
     }else value=await run('GET',key(fp))
     if(value===null)return legacy?'legacy':'required'
     if(value==='revoked'||value==='invalid'||/^\d{13}$/.test(value))return value
