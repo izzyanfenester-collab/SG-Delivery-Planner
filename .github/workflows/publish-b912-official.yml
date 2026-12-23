@@ -263,24 +263,29 @@ jobs:
           test_apk="${probes[0]}"
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/b912.jks" --ks-key-alias "$SG_DELIVERY_KEY_ALIAS" --ks-pass env:SG_DELIVERY_KEYSTORE_PASSWORD --key-pass env:SG_DELIVERY_KEY_PASSWORD --out "$RUNNER_TEMP/official-probe.apk" "$test_apk"
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/official-probe.apk" | grep -F 'Signer #1 certificate SHA-256 digest: b70d1c964fb4e59c6bc44aee694e25dd893fa77eb877a4b29646cf33786e3e99'
-      - name: Enable emulator for actual B911 to B912 Official update
-        run: sudo chown "$USER" /dev/kvm
+      - name: Enable emulator and prepare Bash upgrade test
+        run: |
+          set -euo pipefail
+          sudo chown "$USER" /dev/kvm
+          cat > "$RUNNER_TEMP/probe-official.sh" <<'BASH'
+          set -euo pipefail
+          pkg=com.izzyan.sgdeliveryplanner
+          adb install -t "$RUNNER_TEMP/B911.apk"
+          adb install -t "$RUNNER_TEMP/official-probe.apk"
+          adb shell am instrument -w -e phase before -e class com.izzyan.sgdeliveryplanner.Upgrade911Test "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/official-before.log"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/official-before.log"
+          adb shell am force-stop "$pkg"
+          adb install -t -r dist/SG-Delivery-B912-Official.apk
+          adb shell dumpsys package "$pkg" | grep 'versionCode=122'
+          adb shell am instrument -w -e phase after -e class com.izzyan.sgdeliveryplanner.Upgrade911Test "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/official-after.log"
+          grep -F 'OK (1 test)' "$RUNNER_TEMP/official-after.log"
+          BASH
+          bash -n "$RUNNER_TEMP/probe-official.sh"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            set -euo pipefail
-            pkg=com.izzyan.sgdeliveryplanner
-            adb install -t "$RUNNER_TEMP/B911.apk"
-            adb install -t "$RUNNER_TEMP/official-probe.apk"
-            adb shell am instrument -w -e phase before -e class com.izzyan.sgdeliveryplanner.Upgrade911Test "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/official-before.log"
-            grep -F 'OK (1 test)' "$RUNNER_TEMP/official-before.log"
-            adb shell am force-stop "$pkg"
-            adb install -t -r dist/SG-Delivery-B912-Official.apk
-            adb shell dumpsys package "$pkg" | grep 'versionCode=122'
-            adb shell am instrument -w -e phase after -e class com.izzyan.sgdeliveryplanner.Upgrade911Test "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/official-after.log"
-            grep -F 'OK (1 test)' "$RUNNER_TEMP/official-after.log"
+          script: bash "$RUNNER_TEMP/probe-official.sh"
       - uses: actions/upload-artifact@v4
         with:
           name: B912-Official-verified-APK
