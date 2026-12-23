@@ -1,4 +1,5 @@
 import {panel} from './admin.mjs'
+import {privateAdmin} from './private-admin.mjs'
 import {redis} from './registry.mjs'
 import {registry,checkRegistry} from './registry.mjs'
 // Single-instance shared cache. Only this process knows the upstream credential.
@@ -148,13 +149,14 @@ export function authorizer(allowed, now=Date.now,lookup=null) {
   }
 }
 
-export function service(store, authorize, handleAdmin=null) {
+export function service(store, authorize, handleAdmin=null,handlePrivateAdmin=null) {
   return createServer({maxHeaderSize:4096,requestTimeout:10000},async (req,res) => {
     const end = status => res.writeHead(status).end()
     res.setHeader('cache-control','no-store')
     res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
+    if(handlePrivateAdmin && req.url.startsWith('/v1/private-admin/'))return handlePrivateAdmin(req,res)
     if(handleAdmin && req.url.startsWith('/admin'))return handleAdmin(req,res)
     const activation=req.url==='/v1/activate'
     const registration=req.url==='/v1/registration'
@@ -212,7 +214,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
       return state
     }
-    service(store,authorizer(allowed,Date.now,tracked),process.env.ADMIN_PANEL_ENABLED==='false'?null:panel(allowed)).listen(Number(process.env.PORT || 10000),'0.0.0.0')
+    service(store,authorizer(allowed,Date.now,tracked),process.env.ADMIN_PANEL_ENABLED==='false'?null:panel(allowed),privateAdmin(allowed,{stats:()=>({...store.stats})})).listen(Number(process.env.PORT || 10000),'0.0.0.0')
     setInterval(()=>console.log('aggregate usage since startup',store.stats), 900000).unref()
   }
 }
