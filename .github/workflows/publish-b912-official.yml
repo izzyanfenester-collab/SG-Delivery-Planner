@@ -152,7 +152,23 @@ jobs:
           # Strip them before packaging; B908 runtime uses the text-only Kotlin catalogue.
           rm -rf app/src/main/assets/voicepacks
           ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleRelease
-          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" -PofficialUpgradeProbe assembleReleaseAndroidTest
+          # Historical instrumentation tests depend on debug-only activities.
+          # Compile all of them on the debug variant; build the isolated, unchanged
+          # Upgrade911Test against the real release application separately.
+          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" assembleDebugAndroidTest
+          (
+            set -euo pipefail
+            src=app/src/androidTest/java
+            saved="$RUNNER_TEMP/b912-debug-instrumentation"
+            test ! -e "$saved"
+            mv "$src" "$saved"
+            trap 'rm -rf "$src"; mv "$saved" "$src"' EXIT
+            mkdir -p "$src/com/izzyan/sgdeliveryplanner"
+            cp "$saved/com/izzyan/sgdeliveryplanner/Upgrade911Test.kt" "$src/com/izzyan/sgdeliveryplanner/"
+            cmp "$saved/com/izzyan/sgdeliveryplanner/Upgrade911Test.kt" "$src/com/izzyan/sgdeliveryplanner/Upgrade911Test.kt"
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" -PofficialUpgradeProbe assembleReleaseAndroidTest
+          )
+          git diff --exit-code -- app/src/androidTest/java
       - name: Sign and verify the B912 Official upgrade
         env:
           SG_DELIVERY_KEYSTORE_BASE64: ${{ secrets.SG_DELIVERY_KEYSTORE_BASE64 }}
