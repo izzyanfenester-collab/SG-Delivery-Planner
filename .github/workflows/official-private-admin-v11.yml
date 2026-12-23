@@ -1,0 +1,163 @@
+name: SG Delivery Private Admin V1.1 Official
+on:
+  push:
+    branches: [release/private-admin-v1.1-official]
+    paths: ['admin-android/**', '.github/workflows/official-private-admin-v11.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 89023ba720d14002675170745f21b494c15cc131
+          sparse-checkout: traffic909
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Verify backend with disposable Redis
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server redis-tools
+          redis-cli ping || redis-server --daemonize yes
+          CI_REDIS_TEST=yes node --test --test-reporter=tap traffic909/*.test.mjs | tee backend-results.txt
+          grep -Fx '# pass 34' backend-results.txt
+          grep -Fx '# skipped 0' backend-results.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Private-Admin-backend-test-results
+          path: backend-results.txt
+  verify-private-admin:
+    if: github.ref == 'refs/heads/release/private-admin-v1.1-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify isolation from runner and service trees
+        run: |
+          test "$(git rev-parse HEAD:app)" = 2fcd568e75a27b66a43d8c7c650da66f41f2f65c
+          test "$(git rev-parse HEAD:traffic909)" = 52e445abb6ec82048f3a4e4a6822f2581f003b32
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Compile isolated non-debuggable Admin app
+        run: gradle -p admin-android --no-daemon lintRelease assembleRelease assembleDebug
+      - name: Sign the owner update with the installed Admin certificate
+        env:
+          STORE: ${{ secrets.SG911_TEST_STORE_B64 }}
+          PASS: ${{ secrets.SG911_TEST_PASSWORD }}
+          PIN: ${{ secrets.SG911_TEST_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$STORE"
+          test -n "$PASS"
+          test "${PIN,,}" = bb133ac9d9899bb7314421ec37600657a1966df7d23f1a7c86bb1b5d2ee4e8fe
+          trap 'rm -f "$RUNNER_TEMP/admin-release.p12"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$RUNNER_TEMP/admin-release.p12"
+          mkdir -p dist
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          input=admin-android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$bt/zipalign" -P 16 -f 4 "$input" "$RUNNER_TEMP/admin-aligned.apk"
+          apk=dist/SG-Delivery-Private-Admin-V1.1-Official.apk
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/admin-release.p12" --ks-pass env:PASS --ks-key-alias sgtesting --out "$apk" "$RUNNER_TEMP/admin-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/signing-verification.txt)"
+          test "${cert,,}" = "${PIN,,}"
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryadmin.testing' versionCode='3' versionName='1.1.0'" dist/badging.txt
+          grep -Fx "application-label:'SG Delivery Admin'" dist/badging.txt
+          grep -Fx "Verified using v2 scheme (APK Signature Scheme v2): true" dist/signing-verification.txt
+          grep -Fx "Verified using v3 scheme (APK Signature Scheme v3): true" dist/signing-verification.txt
+          grep -Fx "Number of signers: 1" dist/signing-verification.txt
+          if grep -q 'application-debuggable'  dist/badging.txt; then exit 1; fi
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile(next(pathlib.Path('dist').glob('*.apk'))) as z:
+              dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+              assert all(v in dex for v in (b'V1.1 Official', b'Unrevoke access', b'Delete runner?', b'sg_delivery_private_admin_v1', b'sg-delivery-lta-api.onrender.com'))
+              assert not any(v in dex for v in (b'V1.1 TESTING', b'RunnerGestureProbe', b'CI Runner', b'UPSTASH_REDIS_REST_TOKEN', b'LTA_ACCOUNT_KEY'))
+          PY
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          git rev-parse HEAD > dist/commit.txt
+          (cd dist && sha256sum SG-Delivery-Private-Admin-V1.1-Official.apk > SG-Delivery-Private-Admin-V1.1-Official.apk.sha256)
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SG-Delivery-Private-Admin-V1-TESTING
+          run-id: 51245005862
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/admin-v1
+      - uses: actions/download-artifact@v4
+        with:
+          name: SG-Delivery-Private-Admin-V1.1-TESTING
+          run-id: 51249133868
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/admin-v11
+      - name: Check all three signatures before Android upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chown "$USER" /dev/kvm
+          pin=bb133ac9d9899bb7314421ec37600657a1966df7d23f1a7c86bb1b5d2ee4e8fe
+          for apk in "$RUNNER_TEMP"/admin-v{1,11}/*.apk dist/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $pin"
+          done
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: python3 admin-android/ci/verify-android.py
+      - name: Encrypt the validated APK for private owner delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # One-time public transport certificate for this release only. No APK signing material.
+          cat > "$RUNNER_TEMP/recipient.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUMdqxTzRfaHEqMDQyUyN3/bAiWxMwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweU0cgRGVsaXZlcnkgQWRtaW4gVjEuMSBhcmNoaXZlMB4X
+          DTI2MTIyMzA1MjExMFoXDTI2MTIzMDA1MjExMFowKTEnMCUGA1UEAwweU0cgRGVs
+          aXZlcnkgQWRtaW4gVjEuMSBhcmNoaXZlMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAkMMtRi98bsskF3uYx2nnDgMyyzu5wpVsG/Gii5FDpp86Tzb6zLOA
+          AYwUAiv9t3+lCrwD1oDaNWAjukoBOhn7LR5CAOZOsv4jyDOUFFIRjW4Pnwww/Q20
+          ckWIVoyGrNntReEczxtoG+f5XfeN6to2AVvhp9XgWljCz1994ij51yGvxp1SRoYT
+          1VfkIHLd4ARvQ5w5poSnEwHdhsQ53SfxhKimFh++p3c1LbmefWE2NZA4a/STNq0s
+          wuuozDy2CNv3tpoiBkxN71jmOE185RZPXQbwQK5/++lLgGqowPiucrQtoEfUuw9/
+          O4PA1gnB3QGsppHaObLGRCxml9o3opCDFMlOcs5qMBERBTjxR98X/ksFtbaWuzKy
+          jZW2pHaV4POpXbF/LYSd/0CFK/qvDfTdjEguyPsvGO6lztfceSmampHrZwzmeh71
+          MIk/q/R1KDGAXLoeU7bH5Z1HTONLxOZuipwp9gm5IRdHPNpvDGahYPez2olxjMdg
+          LOuV+eGMfjNJAgMBAAGjUzBRMB0GA1UdDgQWBBRtwpXApsqo0WqOyHX8fyk2BeYD
+          jzAfBgNVHSMEGDAWgBRtwpXApsqo0WqOyHX8fyk2BeYDjzAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBiust9yxcFmM4RfLjcSYWz0JtYYKAoztC5
+          IQqVkpFIFDpbjWFXM5aaMFg5uXOHuXSciFDchnefqk0ZTqqn6eVRTiyXeEe1ULcQ
+          MH1LxIg/ahzUydSEiDBue0QkGlQBDaJPOdoO5SVxw4F3Bj2ffheQFcYpFTQPIBif
+          iAXsNYvugx2gPRnydBMOu/y07+z7KsHO75e8fpTKCDTnJBEeJZJ6gP7YD6Atg415
+          aQ5/6sJcI7F9NUAp72IUnWIXaA+CqhjbGIUdq0hU8hTgy8q9O+fqyc/pQ4LOkpjC
+          BAk97VC5ckYXTVrcfGQ7AD4P2Aa6ZcimYMbHeNrZM19hsKyCX1NjWmCJt1WcoWtE
+          j24giGWEEYA+plRv3NYQI8ZDjHytG9sgbA2mhUbXOttXHSgDwItuljinv0f4Po6Y
+          yILApBejs5bhMSQWhFoRLCfF4zjZEcJHjE60TlcJiRggXA8Bt8Glgaiy8QgDqS/+
+          n+GRKCVL50WFC6qAMPa2BHfN5dDXxoU=
+          -----END CERTIFICATE-----
+          CERT
+          (cd dist && sha256sum -c *.apk.sha256 && cat *.apk.sha256)
+          tar -C dist -czf - SG-Delivery-Private-Admin-V1.1-Official.apk SG-Delivery-Private-Admin-V1.1-Official.apk.sha256 badging.txt signing-verification.txt commit.txt | \
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out private-admin.cms "$RUNNER_TEMP/recipient.crt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SG-Delivery-Private-Admin-V1.1-Official-Encrypted
+          path: private-admin.cms
+          retention-days: 7
+          if-no-files-found: error
