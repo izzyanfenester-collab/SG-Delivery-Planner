@@ -21,6 +21,22 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 private const val CONFIG909="https://raw.githubusercontent.com/izzyanfenester-collab/SG-Delivery-Planner/feature/build-909-lta-live-traffic-testing/traffic909/endpoint.json"
+// Only the project's authenticated GitHub HTTPS configuration may select a
+// backend, and only SG Delivery service origins are accepted. Redirects are disabled.
+internal fun trafficOrigin912(candidate:String):String {
+    require(candidate.matches(Regex("""https://sg-delivery-[a-z0-9-]+\.onrender\.com""")))
+    return candidate
+}
+internal fun registrationRequest912(base:String,code:String?):Request.Builder {
+    val origin=trafficOrigin912(base)
+    val path=if(code==null)"/v1/registration" else "/v1/activate"
+    val builder=Request.Builder().url(origin+path)
+    if(code!=null){
+        require(code.matches(Regex("[0-9a-f]{32}")))
+        builder.post(ByteArray(0).toRequestBody()).header("X-Activation",code)
+    }
+    return builder
+}
 private const val ALIAS909="sg-traffic-909"
 private fun ByteArray.url909()=Base64.encodeToString(this,Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
 
@@ -65,13 +81,14 @@ internal class TrafficClient909 {
         if(now>=until) {
             until=now+60000
             url=""
-            http.newCall(Request.Builder().url(CONFIG909).build()).execute().use{r->
+            http.newBuilder().callTimeout(20,TimeUnit.SECONDS).build()
+                .newCall(Request.Builder().url(CONFIG909).build()).execute().use{r->
                 require(r.isSuccessful)
-                val candidate=JsonParser.parseString(r.body!!.string()).asJsonObject["url"].asString
-                if(candidate.matches(Regex("""https://[a-z0-9-]+\.onrender\.com"""))) {
-                    url=candidate
-                    until=now+900000
-                }
+                val source= requireNotNull(r.body).source()
+                require(!source.request(4097))
+                val candidate=JsonParser.parseString(source.readUtf8()).asJsonObject["url"].asString
+                url=trafficOrigin912(candidate)
+                until=now+900000
             }
         }
         return url.ifBlank{error("Traffic service unavailable")}
@@ -79,11 +96,10 @@ internal class TrafficClient909 {
     suspend fun registration911(code:String?):String=withContext(Dispatchers.IO){
         val path=if(code==null)"/v1/registration" else "/v1/activate"
         val base=server()
-        require(base=="https://sg-delivery-traffic-909.onrender.com")
-        val builder=Request.Builder().url(base+path)
-        if(code!=null)builder.post(ByteArray(0).toRequestBody()).header("X-Activation",code)
+        val builder=registrationRequest912(base,code)
         Identity909.sign(builder,path,code)
-        val auth=http.newBuilder().callTimeout(20,TimeUnit.SECONDS).build()
+        // Free-tier cold starts may take longer than the configuration fetch.
+        val auth=http.newBuilder().callTimeout(90,TimeUnit.SECONDS).build()
         auth.newCall(builder.build()).execute().use{r->
             when(r.code){
                 204->requireNotNull(r.header("X-Registration")).also{require(it=="legacy" || it.toLongOrNull()!=null)}

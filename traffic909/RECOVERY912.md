@@ -1,0 +1,7 @@
+# B912 TESTING — backend recovery
+
+B911 Official stays untouched. The Android device's Keystore alias, signing channel, Room schema and shared preferences are unchanged. B912 uses the protected project's existing HTTPS endpoint.json for registration, activation and feeds. Origins must use the sg-delivery-*.onrender.com name and HTTPS, with no port, path, redirect or userinfo. When moving a backend, verify the new service and registry first, then update the existing configuration branch. Never point to an unverified origin. Normal cache refresh is 15 minutes. Existing activation codes are single use and expire after 15 minutes. Never expose Redis credentials or LTA credentials to runners.
+
+Browser admin stays disabled until reviewed; administrator can issue a code locally using the existing registry.mjs CLI and privately configured Upstash credentials, see ADMIN911.md. Do not send or publish the token. Rotate exposed Redis credentials with coordinated backend configuration and verify service health before retiring the old credential.
+
+CI compares the pinned signed B911 TESTING artifact with signed B912 TESTING and uses an emulator to verify actual in-place upgrade, Keystore fingerprint, local registration marker, settings and delivery DB record. It is not a live runner test. Before Official approval, verify on a real registered device, including live traffic, first activation on a spare device, revocation on a disposable test registration, and backup/restore. Do not uninstall Official. No automatic publishing or merging.
