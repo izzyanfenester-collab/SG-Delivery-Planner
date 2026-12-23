@@ -16,7 +16,8 @@ export async function redis(...command){
 }
 export const redeem=`
 local old=redis.call('GET',KEYS[1])
-if old then return old end
+if old and old~='deleted' then return old end
+if not old and ARGV[2]=='1' then return 'legacy' end
 if redis.call('GET',KEYS[2])~='issued' then return 'invalid' end
 local label=redis.call('GET',KEYS[3])
 if label then
@@ -30,10 +31,12 @@ export function registry(run=redis){
   return async(fp,legacy,code)=>{
     if(!/^[a-f0-9]{64}$/.test(fp))throw Error('Identity')
     let value
-    if(!legacy && code){
+    if(code){
       if(!/^[a-f0-9]{32}$/.test(code))return 'invalid'
-      value=await run('EVAL',redeem,4,key(fp),ticket(code),"sg911:label:"+digest(code),"sg911:name:"+fp,String(Date.now()))
+      value=await run('EVAL',redeem,4,key(fp),ticket(code),"sg911:label:"+digest(code),"sg911:name:"+fp,String(Date.now()),legacy?'1':'0')
     }else value=await run('GET',key(fp))
+    if(value==='deleted')return 'required'
+    if(value==='legacy'&&legacy)return 'legacy'
     if(value===null)return legacy?'legacy':'required'
     if(value==='revoked'||value==='invalid'||/^\d{13}$/.test(value))return value
     throw Error('Unknown registry response')

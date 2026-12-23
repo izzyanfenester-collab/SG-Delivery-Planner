@@ -1,5 +1,6 @@
 import {panel} from './admin.mjs'
 import {privateAdmin} from './private-admin.mjs'
+import {markSeen} from './runner-access.mjs'
 import {redis} from './registry.mjs'
 import {registry,checkRegistry} from './registry.mjs'
 // Single-instance shared cache. Only this process knows the upstream credential.
@@ -210,11 +211,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           if(seen.size>=4096)seen.delete(seen.keys().next().value)
         }
         seen.set(fp,now)
-        redis('SET','sg911:seen:'+fp,String(now)).catch(()=>seen.delete(fp))
+        markSeen(redis,fp,state,now).then(ok=>{if(ok!==1)seen.delete(fp)}).catch(()=>seen.delete(fp))
       }
       return state
     }
-    service(store,authorizer(allowed,Date.now,tracked),process.env.ADMIN_PANEL_ENABLED==='false'?null:panel(allowed),privateAdmin(allowed,{stats:()=>({...store.stats})})).listen(Number(process.env.PORT || 10000),'0.0.0.0')
+    service(store,authorizer(allowed,Date.now,tracked),process.env.ADMIN_PANEL_ENABLED==='true'?panel(allowed):null,privateAdmin(allowed,{stats:()=>({...store.stats})})).listen(Number(process.env.PORT || 10000),'0.0.0.0')
     setInterval(()=>console.log('aggregate usage since startup',store.stats), 900000).unref()
   }
 }
