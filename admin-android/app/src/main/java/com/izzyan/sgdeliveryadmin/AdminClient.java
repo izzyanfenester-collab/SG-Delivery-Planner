@@ -43,7 +43,7 @@ final class AdminClient {
     String fingerprint() throws Exception { return digest(publicKey()); }
     static String b64(byte[] data) { return Base64.encodeToString(data, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP); }
     JSONObject request(String operation, JSONObject payload) throws Exception {
-        if (!operation.matches("status|devices|issue|revoke")) throw new IllegalArgumentException();
+        if (!operation.matches("status|devices|issue|revoke|unrevoke|delete")) throw new IllegalArgumentException();
         String path = "/v1/private-admin/" + operation;
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         String time = Long.toString(System.currentTimeMillis());

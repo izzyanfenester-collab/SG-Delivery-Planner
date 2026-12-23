@@ -6,9 +6,12 @@ android {
         applicationId 'com.izzyan.sgdeliveryadmin.testing'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '1.0.0-testing'
+        versionCode 2
+        versionName '1.1.0-testing'
     }
-    buildTypes { release { minifyEnabled false; debuggable false } }
+    buildTypes {
+        debug { applicationIdSuffix '.uitest' }
+        release { minifyEnabled false; debuggable false }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

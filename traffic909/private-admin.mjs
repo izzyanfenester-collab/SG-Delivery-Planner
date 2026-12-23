@@ -1,9 +1,10 @@
 import {createHash,createPublicKey,randomBytes,verify} from 'node:crypto'
 import {redis} from './registry.mjs'
+import {mutateRunner} from './runner-access.mjs'
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const valid=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)
 const prefix='sg911:'
-const paths=new Set(['/v1/private-admin/status','/v1/private-admin/devices','/v1/private-admin/issue','/v1/private-admin/revoke'])
+const paths=new Set(['/v1/private-admin/status','/v1/private-admin/devices','/v1/private-admin/issue','/v1/private-admin/revoke','/v1/private-admin/unrevoke','/v1/private-admin/delete'])
 const nameValid=name=>typeof name==='string'&&name.trim().length>0&&name.length<=60&&!/[\x00-\x1f\x7f]/.test(name)
 export function adminKeys(env=process.env){return new Set((env.ADMIN_ANDROID_KEYS||'').split(/[,\s]+/).filter(valid))}
 async function devices(run,legacy){
@@ -20,13 +21,16 @@ async function devices(run,legacy){
   const all=[...ids].sort()
   for(let i=0;i<all.length;i+=100){
     const block=all.slice(i,i+100)
-    const values=type=>run('MGET',...block.map(id=>prefix+type+':'+id))
-    const [states,names,seen,dates]=await Promise.all(['device','name','seen','date'].map(values))
+    // One consistent snapshot per batch, including the version used by the confirm dialog.
+    const kinds=['device','name','seen','date','revision']
+    const values=await run('MGET',...block.flatMap(id=>kinds.map(kind=>prefix+kind+':'+id)))
+    if(!Array.isArray(values)||values.length!==block.length*kinds.length)throw Error('Incomplete registration')
     block.forEach((id,j)=>{
-      const state=states[j]
-      if(!state&&!legacy.has(id))return
-      rows.push({id,name:names[j]||null,last:seen[j]||null,date:dates[j]||(/^\d{13}$/.test(state)?state:null),
-        status:state==='revoked'?'Revoked':/^\d{13}$/.test(state)?'Active':!state?'Legacy':'Unknown'})
+      const offset=kinds.length*j
+      const [state,name,last,saved,rev]=values.slice(offset,offset+kinds.length)
+      if(state==='deleted'||(!state&&!legacy.has(id)))return
+      const status=state==='revoked'?'Revoked':/^\d{13}$/.test(state)?'Active':!state?'Legacy':'Unknown'
+      rows.push({id,name,last,date:status==='Active'?state:saved,status,revision:rev||state||'legacy'})
     })
   }
   return rows
@@ -84,16 +88,22 @@ export function privateAdmin(legacy,{keys=adminKeys(),run=redis,clock=Date.now,s
       }
       const id=input.id
       if(!valid(id))return reply(400)
-      // Revocation preserves original activation date; cannot accidentally revoke unknown nonlegacy ID.
-      const ok=await run('EVAL',`
-        local old=redis.call('GET',KEYS[1])
-        if not old and ARGV[1]~='1' then return 0 end
-        if old and old~='revoked' then redis.call('SET',KEYS[2],old) end
-        redis.call('SET',KEYS[1],'revoked')
-        return 1`,2,prefix+'device:'+id,prefix+'date:'+id,legacy.has(id)?'1':'0')
-      if(ok!==1)return reply(404)
-      log('device_revoked')
-      return reply(200,{status:'Revoked'})
+      const operation=req.url.slice(req.url.lastIndexOf('/')+1)
+      // V1 only sent {id} for revoke. New mutations always require a fresh snapshot.
+      const revision=input.revision===undefined && operation==='revoke'?'':input.revision
+      if(typeof revision!=='string'||(!revision && operation!=='revoke')||
+        (revision && !/^(?:[a-f0-9]{32}|[0-9]{13}|legacy|revoked)$/.test(revision)))return reply(400)
+      const recordKeys=['device','date','name','seen','revision'].map(kind=>prefix+kind+':'+id)
+      const status=await run('EVAL',mutateRunner,recordKeys.length,...recordKeys,operation,
+        legacy.has(id)?'1':'0',revision,randomBytes(16).toString('hex'))
+      if(status==='missing')return reply(404)
+      if(status==='stale')return reply(409)
+      if(status==='invalid')return reply(422)
+      const events={revoke:'device_revoked',unrevoke:'device_unrevoked',delete:'device_deleted'}
+      const expected={revoke:['Revoked'],unrevoke:['Legacy','Active'],delete:['Deleted']}
+      if(!expected[operation]?.includes(status))return reply(503)
+      log(events[operation])
+      return reply(200,{status})
     } catch{return reply(503)}
   }
 }

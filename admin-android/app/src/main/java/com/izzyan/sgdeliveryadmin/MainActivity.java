@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
     private void showLocked(){
         unlocked=false;session++;authUntil=0;busy=false;
         if(activeDialog!=null){activeDialog.dismiss();activeDialog=null;}
-        frame("TESTING • Administrator only");
+        frame("V1.1 TESTING • Administrator only");
         LinearLayout c=card();add(c,text("Device security",20,white,true),0);
         add(c,text("Unlock using your Android screen lock. Your admin key never leaves this phone.",15,muted,false),8);
         KeyguardManager kg=getSystemService(KeyguardManager.class);
@@ -118,7 +118,10 @@ public final class MainActivity extends Activity {
                 if(destroyed||id!=session)return;busy=false;
                 if(e instanceof UserNotAuthenticatedException){showLocked();return;}
                 if(e instanceof AdminClient.HttpError){int s=((AdminClient.HttpError)e).status;
-                    if(s==403||s==404)status.setText("Admin not authorised, or service unavailable. Verify your fingerprint with the owner.");
+                    if(s==409)status.setText("This device may have changed. Refresh the list before trying again.");
+                    else if(s==422)status.setText("Original registration unavailable. Access remains blocked. Check with the owner.");
+                    else if(s==404 && isChange(operation))status.setText("Registration not found. Refresh the device list.");
+                    else if(s==403||s==404)status.setText("Admin not authorised, or service unavailable. Verify your fingerprint with the owner.");
                     else if(s==429)status.setText("Too many requests. Wait a minute.");
                     else if(s==401)status.setText("Authentication rejected. Enable automatic date and time, then unlock again.");
                     else status.setText("Request not confirmed (HTTP "+s+"). Refresh before retrying.");
@@ -128,13 +131,13 @@ public final class MainActivity extends Activity {
     }
     private void showHome(){
         if(!validSession()){showLocked();return;}
-        frame("TESTING • Your secure runner-access console");
+        frame("V1.1 TESTING • Runner access");
         status.setText("Phone unlocked • 4-minute session");
         LinearLayout c=card();add(c,text("Runner activation",20,white,true),0);
         add(c,text("Create a single-use code valid for 15 minutes.",14,muted,false),6);
         button(c,"Generate activation code",true,this::issueDialog);add(body,c,14);
         LinearLayout d=card();add(d,text("Registered devices",20,white,true),0);
-        add(d,text("View registration dates and last authentication. Revoke one device without affecting others.",14,muted,false),6);
+        add(d,text("Review activity, restore access or remove a runner device.",14,muted,false),6);
         button(d,"Manage devices",false,this::list);add(body,d,12);
         LinearLayout h=card();add(h,text("Service status",20,white,true),0);TextView details=text("Not checked yet",15,muted,false);add(h,details,7);
         button(h,"Check live backend",false,()->request("status",new JSONObject(),r->{
@@ -147,7 +150,7 @@ public final class MainActivity extends Activity {
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(60)});
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Create activation code").setMessage("Enter a runner name. The code can be used once and expires after 15 minutes.")
             .setView(name).setNegativeButton("Cancel",null).setPositiveButton("Generate",null).create();
-        activeDialog=d;d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+        activeDialog=d;d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             String label=name.getText().toString().trim();if(label.isEmpty()){name.setError("Enter a runner name");return;}
             d.dismiss();try{request("issue",new JSONObject().put("name",label),r->showCode(r.getString("code"),label));}catch(JSONException ignored){}
         }));d.show();
@@ -159,31 +162,57 @@ public final class MainActivity extends Activity {
         add(content,text("One use • expires in 15 minutes\nShare privately with the intended runner only.",14,muted,false),10);
         button(content,"Copy activation code",true,()->copy("SG Delivery activation code",code,true));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Activation code created").setView(content).setPositiveButton("Done",null).create();
-        activeDialog=dialog;dialog.show();
+        activeDialog=dialog;dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.show();
     }
-    private void list(){request("devices",new JSONObject(),r->{
-        JSONArray rows=r.getJSONArray("devices");frame("Registered runner devices");
-        status.setText(rows.length()+" devices • confirmed by backend");
-        button(body,"Refresh devices",true,this::list);
-        if(rows.length()==0)add(body,text("No registered devices.",16,muted,false),16);
-        for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.getJSONObject(i);String id=row.getString("id");if(!id.matches("[a-f0-9]{64}"))continue;
-            String name=row.isNull("name")?"Unnamed runner":row.optString("name"),state=row.optString("status");
-            LinearLayout c=card();add(c,text(name,18,white,true),0);
-            add(c,text(state,14,state.equals("Revoked")?Color.rgb(252,145,145):gold,true),5);
-            add(c,text(id.substring(0,8)+"…"+id.substring(56),13,muted,false),7);
-            add(c,text("Registered: "+format(row.optString("date"))+"\nLast authentication: "+format(row.optString("last")),13,muted,false),7);
-            button(c,"Copy full device ID",false,()->copy("Runner device ID",id,true));
-            if(state.equals("Active")||state.equals("Legacy"))button(c,"Revoke access",false,()->confirmRevoke(name,id));
-            add(body,c,12);
-        }
-        button(body,"Back to dashboard",false,this::showHome);
-    });}
-    private void confirmRevoke(String name,String id){
-        activeDialog=new AlertDialog.Builder(this).setTitle("Revoke this device?").setMessage(name+"\n"+id.substring(0,8)+"…"+id.substring(56)+"\n\nLive Traffic access will be disabled for this device only.")
-          .setNegativeButton("Cancel",null).setPositiveButton("Revoke", (d,w)->{
-              try{request("revoke",new JSONObject().put("id",id),r->list());}catch(JSONException ignored){}
-          }).create();activeDialog.show();
+    private static boolean isChange(String op){
+        return "revoke".equals(op)||"unrevoke".equals(op)||"delete".equals(op);
+    }
+    private void list(){loadDevices(null);}
+    private void loadDevices(String notice){
+        request("devices",new JSONObject(),r->{
+            JSONArray rows=r.getJSONArray("devices");
+            frame("Registered runner devices");
+            status.setText((notice==null?"":notice+" • ")+rows.length()+(rows.length()==1?" device":" devices"));
+            button(body,"Refresh devices",true,this::list);
+            if(rows.length()==0)add(body,text("No registered devices.",16,muted,false),16);
+            else add(body,text("Press and hold a runner card to delete its registration.",14,muted,false),14);
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                String id=row.getString("id");
+                if(!id.matches("[a-f0-9]{64}"))continue;
+                String name=row.isNull("name")?"Unnamed runner":row.optString("name");
+                String state=row.optString("status"),revision=row.optString("revision","");
+                RunnerCard card=new RunnerCard(this,name,id,state,format(row.optString("date")),
+                    format(row.optString("last")),!revision.isEmpty(),new RunnerCard.Actions(){
+                        public boolean canAct(){return validSession()&&!busy&&!destroyed;}
+                        public void copyId(){copy("Runner device ID",id,true);}
+                        public void dialogOpened(AlertDialog dialog){activeDialog=dialog;}
+                        public void confirm(String operation){change(operation,id,revision);}
+                    });
+                add(body,card,12);
+            }
+            button(body,"Back to dashboard",false,this::showHome);
+        });
+    }
+    private void change(String op,String id,String revision){
+        if(!isChange(op)||revision.isEmpty())return;
+        try{
+            JSONObject input=new JSONObject().put("id",id).put("revision",revision);
+            request(op,input,r->{
+                String outcome=r.getString("status");
+                String message;
+                if("unrevoke".equals(op)&&("Active".equals(outcome)||"Legacy".equals(outcome)))message="Access restored";
+                else if("delete".equals(op)&&"Deleted".equals(outcome))message="Runner deleted";
+                else if("revoke".equals(op)&&"Revoked".equals(outcome))message="Access revoked";
+                else throw new JSONException("Unexpected result");
+                // Never leave an old delete or restore action usable if the follow-up refresh fails.
+                body.removeAllViews();
+                button(body,"Refresh devices",true,this::list);
+                button(body,"Back to dashboard",false,this::showHome);
+                Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                loadDevices(message);
+            });
+        }catch(JSONException ignored){status.setText("Unable to prepare this request. Refresh and try again.");}
     }
     private String format(String value){
         try{SimpleDateFormat f=new SimpleDateFormat("dd MMM yyyy, HH:mm:ss 'SGT'",Locale.ENGLISH);f.setTimeZone(TimeZone.getTimeZone("Asia/Singapore"));return f.format(new Date(Long.parseLong(value)));}
