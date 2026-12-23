@@ -212,7 +212,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
       return state
     }
-    service(store,authorizer(allowed,Date.now,tracked),panel(allowed)).listen(Number(process.env.PORT || 10000),'0.0.0.0')
+    service(store,authorizer(allowed,Date.now,tracked),process.env.ADMIN_PANEL_ENABLED==='false'?null:panel(allowed)).listen(Number(process.env.PORT || 10000),'0.0.0.0')
     setInterval(()=>console.log('aggregate usage since startup',store.stats), 900000).unref()
   }
 }

@@ -135,3 +135,15 @@ test('malformed admin inputs are rejected before Redis writes',async t=>{
  assert.equal((await call('/evil',{})).status,404)
  assert.equal(calls,0)
 })
+
+test('API-only deployment exposes no browser admin panel',async t=>{
+ const server=service({},()=>403,null)
+ server.listen(0,'127.0.0.1')
+ await once(server,'listening')
+ t.after(()=>server.close())
+ const base='http://127.0.0.1:'+server.address().port
+ assert.equal((await fetch(base+'/health')).status,204)
+ assert.equal((await fetch(base+'/admin')).status,404)
+ assert.equal((await fetch(base+'/admin/login')).status,404)
+ assert.equal((await fetch(base+'/v1/registration')).status,403)
+})
