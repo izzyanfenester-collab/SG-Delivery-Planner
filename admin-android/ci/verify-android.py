@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -51,8 +52,47 @@ def touch(label,hold=False):
     else: shell('input','tap',x,y)
     time.sleep(.45)
 
+def unlock_fixture_if_needed():
+    # A fresh AVD can relock when its first credential is enrolled. Use only
+    # the PIN set by this test and only on the emulator SystemUI lock screen.
+    shell("input","keyevent","KEYCODE_WAKEUP")
+    nodes = ui()
+    def on_lock_screen(node):
+        rid=node.get('resource-id','').lower()
+        return node.get('package')=="com.android.systemui" and any(
+            word in rid for word in ("keyguard","lockscreen","lock_icon","pinentry","pin_entry","bouncer"))
+    if not any(on_lock_screen(n) for n in nodes):
+        policy=shell("dumpsys","window","policy")
+        if not re.search(r'(?:mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing|showing)=true',policy):
+            return
+    shell("wm","dismiss-keyguard")
+    time.sleep(.8)
+    def has_pin_pad(nodes):
+        return any(n.get("package")=="com.android.systemui" and (
+            n.get("resource-id","").lower().endswith(("/pinentry","/pin_entry","/key7","/keyguard_pin_view"))
+            or "enter pin" in txt(n).lower()) for n in nodes)
+    nodes=ui()
+    if not has_pin_pad(nodes):
+        if any(n.get("package")==PKG for n in nodes):
+            return
+        width,height=map(int,re.findall(r"(\d+)x(\d+)",shell("wm","size"))[-1])
+        shell("input","swipe",width//2,4*height//5,width//2,height//6,350)
+        time.sleep(.8)
+        nodes=ui()
+    if not has_pin_pad(nodes):
+        if not any(on_lock_screen(n) for n in nodes):
+            return
+        raise AssertionError("Emulator PIN pad unavailable")
+    shell("input","keyevent",*["KEYCODE_"+d for d in emulator_pin],"KEYCODE_ENTER")
+    time.sleep(1.4)
+    print("PASS unlocked fresh test emulator with its own screen credential",flush=True)
+
 def fingerprint():
-    shell("am","start","-W","-n",PKG+"/"+NAMESPACE+".MainActivity")
+    component=PKG+"/"+NAMESPACE+".MainActivity"
+    shell("am","start","-W","-n",component)
+    if not any(txt(n)=="Admin device fingerprint" for n in ui()):
+        unlock_fixture_if_needed()
+        shell("am","start","-W","-n",component)
     nodes=expect("Admin device fingerprint")
     ids=[txt(n) for n in nodes if re.fullmatch("[0-9a-f]{64}",txt(n))]
     if len(ids)!=1: raise AssertionError("Expected one Keystore fingerprint")
@@ -60,10 +100,15 @@ def fingerprint():
 
 assert hashlib.sha256(PREVIOUS.read_bytes()).hexdigest()=="4ecd56e00706d29dbe614214044f517f213004a5fb4f360acb18a93cfe00b9c4"
 assert hashlib.sha256(FIRST.read_bytes()).hexdigest()=="8bb7d227c1df4b522980156692a1a67ceb7e090a48e22e08d191081ad2e2ac6b"
+assert "1" in [shell("getprop",k) for k in ("ro.kernel.qemu","ro.boot.qemu")], "Requires a disposable Android emulator"
+shell("settings","put","system","screen_off_timeout","1800000")
+shell("svc","power","stayon","true")
 shell("input","keyevent","KEYCODE_WAKEUP")
 shell("wm","dismiss-keyguard")
 shell("locksettings","set-disabled","false")
-shell("locksettings","set-pin","184316")
+emulator_pin=str(100000+secrets.randbelow(900000))
+shell("locksettings","set-pin",emulator_pin)
+time.sleep(1)
 assert "Success" in adb("install","-t",FIRST)
 original=fingerprint()
 shell("am","force-stop",PKG)
