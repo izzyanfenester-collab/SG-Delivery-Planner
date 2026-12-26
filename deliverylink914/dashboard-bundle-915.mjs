@@ -97,8 +97,16 @@ async function cleanup(env,now){
  await env.DB.batch([
  env.DB.prepare("DELETE FROM batches WHERE expires <= ?").bind(now),
  env.DB.prepare("DELETE FROM awb_reservations WHERE expires <= ?").bind(now),
- env.DB.prepare("DELETE FROM nonces WHERE expires <= ?").bind(now),
- env.DB.prepare("DELETE FROM seller_invites WHERE expires <= ?").bind(now)]);
+ env.DB.prepare("DELETE FROM nonces WHERE expires <= ?").bind(now)]);
+ // Existing V1 deployments continue working even before seller onboarding is initialized.
+ try { await env.DB.prepare("DELETE FROM seller_invites WHERE expires <= ?").bind(now).run(); } catch {}
+}
+async function ensureSellerSchema(env){
+ await env.DB.batch([
+  env.DB.prepare("CREATE TABLE IF NOT EXISTS seller_invites (code_hash TEXT PRIMARY KEY,seller_id TEXT NOT NULL,label TEXT NOT NULL,expires INTEGER NOT NULL,redeemed INTEGER NOT NULL DEFAULT 0)").bind(),
+  env.DB.prepare("CREATE INDEX IF NOT EXISTS seller_invite_expiry ON seller_invites(expires)").bind(),
+  env.DB.prepare("CREATE TABLE IF NOT EXISTS seller_credentials (token_hash TEXT PRIMARY KEY,seller_id TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0)").bind()
+ ]);
 }
 export default {
  async fetch(req,env){
@@ -121,6 +129,7 @@ export default {
    try{
     const body=await readBody(req);
     if(typeof body?.label!=="string"||!body.label.trim()||body.label.length>80||/[\u0000-\u001f]/.test(body.label))return reject(400,"Enter a seller name");
+    await ensureSellerSchema(env);
     const code=encode(crypto.getRandomValues(new Uint8Array(16))),sellerId=randomHex(16),expires=now+15*60*1000;
     await env.DB.prepare("INSERT INTO seller_invites(code_hash,seller_id,label,expires,redeemed) VALUES(?,?,?,?,0)").bind(await sha(code),sellerId,body.label.trim(),expires).run();
     return json({activationCode:code,sellerId,expires},201);

@@ -116,3 +116,13 @@ test("Seller activation is one-time, reusable credential is never a workbook inp
  e.db.prepare("UPDATE seller_invites SET expires=0 WHERE seller_id=?").run(expired.sellerId);
  assert.equal((await call("/v2/sellers/activate",{activationCode:expired.activationCode},"")).status,404);
 });
+
+
+test("Existing V1 database stays compatible and first authorized invite adds seller schema",async()=>{
+ const e=env();e.db.exec("DROP TABLE seller_invites; DROP TABLE seller_credentials;");
+ assert.equal((await publish(e,fixture(1))).status,201);
+ const res=await worker.fetch(new Request(origin+"/v2/sellers/invite",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({label:"New test seller"})}),e);
+ assert.equal(res.status,201);
+ assert.equal(e.db.prepare("SELECT count(*) n FROM seller_invites").get().n,1);
+ assert.equal(e.db.prepare("SELECT count(*) n FROM seller_credentials").get().n,0);
+});
