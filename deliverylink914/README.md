@@ -1,0 +1,15 @@
+# SG Delivery Link 914 – TESTING ONLY
+
+The testing app is isolated from Official #912 (debug package suffix .testing.b914). Use synthetic orders only. No changes to Render, Upstash, the traffic service, device registration records or Official releases. Existing app navigation, offline postal dataset and road optimizer are reused; Excel's geographic ordering is an input, not a guarantee of the final road route.
+
+## Seller and runner workflow
+1. Seller uses SG Delivery AWB Batch 50 V5: paste orders, correct all checks, switch Map Optimization to Batch Input mode, recalculate, and save the XLSX.
+2. Open the authorized testing seller portal, select saved XLSX, paste the assigned testing runner Device ID, review, enter publisher token, and generate a single Delivery Link. The portal reads only cached cells of the three relevant sheets in the browser. It never uploads the XLSX itself. A native Excel one-click add-in is a later enhancement; no macros and no external transfer until the seller clicks Generate.
+3. On the B914 isolated APK Home, select Import Delivery Link. Copy the test device fingerprint to the administrator for initial allowlisting. Paste the link, preview and press Import & Plan. Road routing runs through the existing optimizer. If the active route or draft is not empty, it will not be overwritten. After import, the orders persist locally; a failed routing attempt can be retried with Optimize route.
+4. The link contains only a cryptographically random batch identifier. A preview in a browser has no customer details. The runner's established Android Keystore signing format is reused, but this service uses an explicit, independent testing-device allowlist (not the production activation registry). Payloads use application-level AES-GCM encryption, 48-hour expiry, and duplicate AWB protection. Do not test with real customer data. Production rollout would require a separately approved registry integration, consent/retention review, signed upgrade tests, and Official approval.
+
+## Local validation
+node --test deliverylink914/worker.test.mjs uses temporary SQLite with the same schema and a D1 adapter. It tests server encryption, assignment, signed runner auth, replay, expiry, AWB collision, validation, and Excel cached-cell import. CI compiles APK, full Android regression suite, and B914 decoder tests. No secret, deployment URL or credentials in Git.
+
+## Cloudflare setup (owner-authorized Free only)
+Create a D1 database called sg-delivery-link-testing, apply schema.sql, copy wrangler.toml.example to a private wrangler.toml (never commit account-specific credentials), set PUBLIC_ORIGIN to exact workers.dev origin and ALLOWED_TEST_RUNNERS to specific test device fingerprints, and set secrets PUBLISH_TOKEN (random >=32 chars) and DATA_KEY (32 random bytes base64url). Deploy the Worker and validate /health, synthetic publisher and wrong-device rejection before updating the owner-controlled testing endpoint.json. Never use a production LTA key or registry credential. Static asset folder contains only frontend code. Authenticated routes are no-store and fail closed. No paid plan or main branch merge.

@@ -54,6 +54,40 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     }.getOrDefault(emptyList())); private set
     var proofRequest by mutableStateOf<ProofRequest?>(null)
     var importOrdersDialog by mutableStateOf(false)
+    internal var deliveryLinkDialog914 by mutableStateOf(false)
+
+    internal fun applyDeliveryBatch914(batch: DeliveryBatch914): String? {
+        if (busy) return "Wait until the current action finishes."
+        if (activeRoute != null) return "Complete the active delivery route before importing another batch."
+        if (draftOrders.isNotEmpty() || input.isNotBlank()) return "Existing draft orders are protected. Save or clear the draft first."
+        val imported = prefs.getStringSet("deliveryLink914Imported", emptySet()).orEmpty().toSet()
+        if (batch.id in imported) return "This batch was already imported on this phone."
+        if (batch.orders.size !in 1..50 || batch.orders.map { it.orderId }.toSet().size != batch.orders.size)
+            return "Invalid delivery batch."
+        return try {
+            locationSettings.select(batch.start)
+            if (batch.end.useLastDelivery) locationSettings.selectEndLastDelivery()
+            else locationSettings.selectEndLocation(requireNotNull(batch.end.location))
+            val postals = batch.orders.joinToString("\n") { it.postalCode }
+            val serialized = com.google.gson.Gson().toJson(batch.orders)
+            check(prefs.edit().putString("draftCustomerOrders",serialized).putString("input",postals)
+                .putString("deliveryDate",batch.date.toString())
+                .putStringSet("deliveryLink914Imported",imported+batch.id).commit())
+            selectedStartLocation=batch.start
+            selectedEndLocation=batch.end
+            deliveryDate=batch.date
+            draftOrders=batch.orders
+            input=postals
+            failedRoutePostalChecks=emptyList();reviewFailedRoutePostals=false
+            deliveryLinkDialog914=false
+            notice="${batch.orders.size} delivery parcels imported. Calculating driving route…"
+            optimize()
+            null
+        } catch (e:Exception) {
+            "Could not store the batch. Check storage and try again."
+        }
+    }
+
     var failedRoutePostalChecks by mutableStateOf<List<PostalLookupFailure>>(emptyList())
         private set
     var reviewFailedRoutePostals by mutableStateOf(false)

@@ -204,7 +204,7 @@ fun parseCustomerOrders(raw: String): OrderImport {
     return OrderImport(orders,failed,failedOrders)
 }
 fun orderPrice(order: CustomerOrder?) = order?.parcelPrice?.let { "$${it.setScale(2).toPlainString()}" } ?: "—"
-fun orderPayment(order: CustomerOrder?) = when (order?.paymentStatus) { "COD" -> "COD"; "PAYNOW" -> "PayNow"; else -> "—" }
+fun orderPayment(order: CustomerOrder?) = when (order?.paymentStatus) { "COD" -> "COD"; "PAYNOW" -> "PayNow"; "PAYLATER" -> "PayLater"; else -> "—" }
 fun customerAddress(stop: Stop) = stop.order?.fullAddress?.takeIf { it.isNotBlank() } ?: stop.place.address
 fun displayCustomerPhone(phone: String?) = phone?.takeIf { it.length == 11 && it.startsWith("+65") }?.let { "+65 ${it.substring(3,7)} ${it.substring(7)}" } ?: phone ?: "—"
 

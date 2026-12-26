@@ -123,6 +123,7 @@ fun App(vm: PlannerViewModel) {
     ProofPickerHost(vm)
     DeliveryReportPreviewHost(vm)
     if (vm.importOrdersDialog) CustomerImportDialog(vm)
+    if (vm.deliveryLinkDialog914) DeliveryLinkDialog914(vm)
     RoutePostalReviewDialog(vm)
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -470,6 +471,8 @@ fun Home(vm: PlannerViewModel) {
             HomeSmallAction("Optimize route",
                 vm::optimize, Modifier.weight(1f), enabled = !vm.busy, filled = true)
         }
+
+        HomeSmallAction("Import Delivery Link", { vm.deliveryLinkDialog914 = true }, Modifier.fillMaxWidth(), enabled = !vm.busy)
 
         if (vm.draftOrders.isNotEmpty()) {
             Text("Orders found: " + vm.planningOrders().size +
