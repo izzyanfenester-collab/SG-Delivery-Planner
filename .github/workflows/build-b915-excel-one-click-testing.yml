@@ -1,0 +1,239 @@
+name: Build SG Delivery B915 Excel One-Click Delivery Link TESTING
+on:
+  push:
+    branches: [feature/build-915-excel-one-click-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-915-excel-one-click-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Verify B911 Official baseline and execute backend simulations
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor c97b4a7c69326a5b95abf8ec88f60fbb68728c7b HEAD
+          git merge-base --is-ancestor 96d7861e637d2c84a44a942045a64acbcc9c16db HEAD
+          test "$(git rev-parse v1.4.97-b908^{commit})" = "96d7861e637d2c84a44a942045a64acbcc9c16db"
+          git merge-base --is-ancestor 2838b8da8dbca477b2bccb6919d4d8f19bb6022b HEAD
+          git merge-base --is-ancestor 8c34eb1dba719c442d46092fcab50bc931fe2db8 HEAD
+          docker run -d --name registry911 redis:7-alpine
+          node --test traffic909/*.test.mjs deliverylink914/*.test.mjs | tee backend-results.txt
+          curl -fsSL --retry 3 'https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.4.97-b908/SG-Delivery-B908-Official.apk' -o "$RUNNER_TEMP/B908.apk"
+          echo "1719b69a78183a82c343b3d5475f61b5b3243b96a7b3ab9ecbd583b14fd67428  $RUNNER_TEMP/B908.apk" | sha256sum -c -
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Fetch pinned archived voice fixtures for regression tests only
+        uses: actions/download-artifact@v4
+        with:
+          name: B907-GPS-Road-Names-Testing-APK
+          run-id: 50585873347
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline907
+      - name: Check pinned commit and APK before restoring unchanged assets
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/baseline907/commit.txt")" = "9889be68e0d845d3b888831c2839f204ece5ab13"
+          cp "$RUNNER_TEMP/baseline907/SG-Delivery-B907-Testing.apk" "$RUNNER_TEMP/B907.apk"
+          echo "2817729b26dbacd3f54bb5a40d11fd2ec4f6a749a7e07269646fa759ac61b721  $RUNNER_TEMP/B907.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          for apk in ('B908.apk','B907.apk'):
+              with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/apk) as z:
+                  assert z.testzip() is None
+                  names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+                  for n in names:
+                      if (apk=='B907.apk') != n.startswith('assets/voicepacks/'):
+                          continue
+                      assert '..' not in Path(n).parts
+                      p=Path('app/src/main')/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B908 postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print('B908 assets and regression fixtures verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
+              fi
+            done
+            unzip -tq "$a-$v.jar"
+          done
+      - name: Run full tests lint and build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b907-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B907 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
+          }
+          GRADLE
+          # Full unit tests, lint and debug compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
+          fi
+          # Keep historical recordings available only during baseline regression tests.
+          # Strip them before packaging; B908 runtime uses the text-only Kotlin catalogue.
+          rm -rf app/src/main/assets/voicepacks
+          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleDebug
+      - name: Verify isolated APK and exact B908 compatibility
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b914' versionCode='125' versionName='1.5.04-b915-testing'" dist/badging.txt
+          python3 - <<'PY'
+          import os,zipfile,re
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B908.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert assets(base)==assets(new) and not any(n.startswith('assets/voicepacks/') for n in new.namelist())
+              assert all(base.read(n)==new.read(n) for n in assets(new))
+              assert all(b'LTA_ACCOUNT_KEY' not in new.read(n) and b'AccountKey' not in new.read(n) for n in new.namelist() if n.endswith('.dex'))
+              print(f'All {len(assets(new))} B908 Official assets match exactly.')
+              def abis(z): return {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              assert abis(base)==abis(new)
+              db=Path('app/build/generated/ksp/debug/kotlin/com/izzyan/sgdeliveryplanner/PlannerDb_Impl.kt').read_text()
+              identity=re.search(r'RoomOpenDelegate\(1, "([a-f0-9]{32})"',db).group(1).encode()
+              for z in (base,new):
+                  assert any(identity in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex'))
+          PY
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          tests = Path("app/build/test-results/testDebugUnitTest")
+          results = [ET.parse(p).getroot() for p in tests.glob("TEST-*.xml")]
+          assert results
+          suites = {s.attrib["name"].split(".")[-1]:s for s in results}
+          totals = {k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")}
+          print("Unit test totals", totals)
+          assert int(suites["NavigationSpeech908Test"].attrib["tests"]) == 4
+          assert "TrafficLogic909Test" in suites and "TrafficUi909Test" in suites
+          assert "TrafficRouting909Test" in suites and int(suites["TrafficEndpoint912Test"].attrib["tests"]) == 3
+          assert "DeliveryLink914Test" in suites and int(suites["DeliveryLink914Test"].attrib["tests"]) == 4
+          assert totals["tests"] >= 820 and not any(totals[k] for k in ("errors","failures","skipped"))
+          postal = suites["DeliveryReportPostal906Test"].findtext("system-out","")
+          assert "B906 postal-only text checks: 90" in postal
+          for n,code in [(1,"544311"),(2,"681234"),(10,"012345"),(25,"750321"),(50,"820456")]:
+              assert f"B906 stop={n} postal={code} preview=history=share pixelsOutsideHeader=unchanged" in postal
+              for name in ("Delivery-Report-", "Original-"):
+                  image = Path("app/build/reports/b906")/(name+code+".png")
+                  assert image.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          print(postal)
+          import csv
+          assert "RoadGuidance907Test" in suites and "NavigationPanel907Test" in suites
+          replay = Path("app/build/reports/b907")
+          with (replay/"timing.csv").open() as f:
+              events=list(csv.DictReader(f))
+          assert len(events)==126
+          for n in range(0,len(events),6):
+              assert [int(row["targetM"]) for row in events[n:n+6]]==[5000,2000,1000,500,200,50]
+          assert all(row["nameSpeech"] and abs(float(row["simulatedStartM"])-int(row["targetM"]))<8 for row in events)
+          assert (replay/"SG-Delivery-B907-GPS-Panel.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))
+          for m in (50,200):
+              assert (replay/f"Panda-{m}.wav").read_bytes().startswith(b"RIFF")
+          print("126 named replay events and native GPS panel passed.")
+          import hashlib
+          rows = sorted(line for line in suites["VoiceTiming905Test"].findtext("system-out","").splitlines() if line.startswith("VOICE905|"))
+          assert len(rows)==172
+          assert hashlib.sha256(("\n".join(rows)+"\n").encode()).hexdigest()=="9e91bc97e2f1f04fdf551603b3aa5a7aa911361467b6f0649f42c7961f8d1092"
+          print("All 172 B905 GPS replay events matched.")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,json
+          m=re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})",Path("dist/signing-verification.txt").read_text())
+          assert m
+          fingerprint=":".join(re.findall("..",m.group(1).upper()))
+          Path("dist/assetlinks.json").write_text(json.dumps([{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.izzyan.sgdeliveryplanner.testing.b914","sha256_cert_fingerprints":[fingerprint]}}],indent=2))
+          PY
+          git rev-parse HEAD > dist/commit.txt
+          cp "$apk" dist/SG-Delivery-B915-Testing.apk
+          (cd dist && sha256sum SG-Delivery-B915-Testing.apk > SG-Delivery-B915-Testing.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B915-Excel-One-Click-Testing-APK
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B915-verification-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            backend-results.txt
+            dist/*.txt

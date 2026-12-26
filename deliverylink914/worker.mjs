@@ -61,13 +61,20 @@ export default {
   const url=new URL(req.url),now=Date.now(),path=url.pathname;
   if(path==="/health"&&req.method==="GET")return json({status:"ok",service:"SG Delivery Link TESTING"});
   if(!validOrigin(env)||url.origin!==env.PUBLIC_ORIGIN) return reject(503,"Testing service not configured");
+  // Android App Links associates only the exact trusted testing signing certificate.
+  if(path==="/.well-known/assetlinks.json"&&req.method==="GET"){
+   const cert=String(env.APP_LINK_SHA256||"").toUpperCase();
+   if(!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(cert))return reject(404,"App link verification not configured");
+   return json([{relation:["delegate_permission/common.handle_all_urls"],target:{
+    namespace:"android_app",package_name:"com.izzyan.sgdeliveryplanner.testing.b914",sha256_cert_fingerprints:[cert]}}]);
+  }
   // Never reveal delivery data on browser link previews.
   if(/^\/d\/[A-Za-z0-9_-]{43}$/.test(path)&&req.method==="GET")
-    return new Response("SG Delivery TESTING. Copy this link into the Delivery Link import in the runner app.",{headers:{"Content-Type":"text/plain;charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"}});
-  if(path==="/v1/batches"&&req.method==="POST"){
+    return new Response("SG Delivery TESTING. Open this link with the SG Delivery app. If your phone opens a browser, copy the link into Import Delivery Link.",{headers:{"Content-Type":"text/plain;charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"}});
+  if((path==="/v1/batches"||path==="/v2/batches")&&req.method==="POST"){
    if(!await publisher(req,env))return reject(403,"Publisher authorization required");
-   let payload;try{payload=validateBatch(await readBody(req));}catch{return reject(400,"Invalid batch data. Review Excel and recalculate.");}
-   if(!allowed(payload.runnerFp,env))return reject(403,"Runner is not authorized for testing");
+   let payload;try{payload=validateBatch(await readBody(req),path==="/v2/batches");}catch{return reject(400,"Invalid batch data. Review Excel and recalculate.");}
+   if(payload.runnerFp!=="AUTO"&&!allowed(payload.runnerFp,env))return reject(403,"Runner is not authorized for testing");
    try{
     await cleanup(env,now);
     const id=encode(crypto.getRandomValues(new Uint8Array(32))),idHash=await sha(id),iv=crypto.getRandomValues(new Uint8Array(12)),expires=now+ttl;
@@ -87,9 +94,20 @@ export default {
    const fp=await authenticate(req,env,now);if(!fp)return reject(403,"Authorized runner required");
    try{
     const key=await sha(m[1]),row=await env.DB.prepare("SELECT runner_fp,expires,iv,ciphertext FROM batches WHERE id_hash=?").bind(key).first();
-    if(!row||row.expires<=now||row.runner_fp!==fp)return reject(404,"Batch not found or expired");
+    if(!row||row.expires<=now)return reject(404,"Batch not found or expired");
+    // AUTO links may be claimed once by an authorized testing device. Claim atomically
+    // before decrypting; concurrent requests cannot read the same unassigned batch.
+    if(row.runner_fp==="AUTO"){
+     const claim=await env.DB.prepare("UPDATE batches SET runner_fp=? WHERE id_hash=? AND runner_fp='AUTO' AND expires>?").bind(fp,key,now).run();
+     if(claim.meta.changes!==1){
+      const winner=await env.DB.prepare("SELECT runner_fp FROM batches WHERE id_hash=?").bind(key).first();
+      if(winner?.runner_fp!==fp)return reject(404,"Batch not found or expired");
+     }
+    } else if(row.runner_fp!==fp)return reject(404,"Batch not found or expired");
     const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(row.iv),additionalData:encoder.encode(key)},await cryptoKey(env),decode(row.ciphertext));
-    return json(JSON.parse(decoder.decode(data)));
+    const decoded=JSON.parse(decoder.decode(data));
+    if(decoded.runnerFp!=="AUTO"&&decoded.runnerFp!==fp)return reject(404,"Batch not found or expired");
+    return json({...decoded,runnerFp:fp});
    }catch{return reject(503,"Batch unavailable");}
   }
   if(env.ASSETS&&req.method==="GET"&&(path==="/"||path==="/seller.mjs"||path==="/xlsx.mjs"||path==="/contract.mjs"||path==="/style.css"))return env.ASSETS.fetch(req);

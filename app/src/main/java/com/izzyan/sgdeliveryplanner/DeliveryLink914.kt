@@ -31,6 +31,13 @@ internal fun deliveryBatchId914(link: String, origin: String): String {
     return requireNotNull(match) { "Paste the complete SG Delivery Link." }.groupValues[1]
 }
 
+
+// Only URLs belonging to the isolated testing endpoint may enter the app-link flow.
+internal fun verifiedIncomingDeliveryLink915(raw: String?): String? =
+    raw?.takeIf { candidate -> runCatching {
+        deliveryBatchId914(candidate, "https://sg-delivery-link-testing.izzyan-fenester.workers.dev")
+    }.isSuccess }
+
 internal fun decodeDeliveryBatch914(raw: String, batchId: String, runnerFp: String, now: Long): DeliveryBatch914 {
     val root = JsonParser.parseString(raw).asJsonObject
     fun field(obj: JsonObject, name: String, max: Int, required: Boolean = true): String {

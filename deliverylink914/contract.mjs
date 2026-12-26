@@ -4,8 +4,8 @@ const text = (value,max,required=true) => {
  if (typeof value !== "string" || value.length > max || (required && !value.trim()) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw new Error("Invalid text field");
  return value.trim();
 };
-export function validateBatch(payload) {
- if (!payload || payload.schema !== SCHEMA || !/^[0-9a-f]{64}$/.test(payload.runnerFp||"")) throw Error("Invalid batch or runner");
+export function validateBatch(payload, allowAuto = false) {
+ if (!payload || payload.schema !== SCHEMA || !(/^[0-9a-f]{64}$/.test(payload.runnerFp||"") || (allowAuto && payload.runnerFp==="AUTO"))) throw Error("Invalid batch or runner");
  const deliveryDate=text(payload.deliveryDate,10);
  if (!/^20\d\d-\d\d-\d\d$/.test(deliveryDate) || new Date(deliveryDate+"T00:00:00Z").toISOString().slice(0,10)!==deliveryDate) throw Error("Invalid delivery date");
  if (!["WOODLANDS","TUAS"].includes(payload.start) || !["WOODLANDS","TUAS","LAST_DELIVERY"].includes(payload.end)) throw Error("Invalid checkpoints");

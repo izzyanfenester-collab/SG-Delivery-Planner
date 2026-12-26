@@ -63,3 +63,32 @@ test("Excel cached sheets map by AWB, not postal and reject demo/manual or CHECK
  cells["Map Optimization"].A4="Manual";assert.throws(()=>extractBatchFromCells(cells,a.fp));
  cells["Map Optimization"].A4="Batch Input";cells["Batch Input"].E3="1";assert.throws(()=>extractBatchFromCells(cells,a.fp));
 });
+
+
+test("V2 auto assignment: first authorized runner claims exactly once, others cannot read",async()=>{
+ const e=env(),p=fixture(3);p.runnerFp="AUTO";
+ const publishV2=()=>worker.fetch(new Request(origin+"/v2/batches",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(p)}),e);
+ assert.equal((await publish(e,p)).status,400);
+ const result=await publishV2();assert.equal(result.status,201);
+ const link=(await result.json()).link; const path="/v1/batches/"+link.split("/").pop();
+ assert.equal((await worker.fetch(signed(path,notAllowed),e)).status,403);
+ const [x,y]=await Promise.all([worker.fetch(signed(path,a),e),worker.fetch(signed(path,b),e)]);
+ assert.deepEqual([x.status,y.status].sort(),[200,404]);
+ const winner=x.status===200?a:b, loser=x.status===200?b:a;
+ const response=await (x.status===200?x:y).json();
+ assert.equal(response.runnerFp,winner.fp);assert.deepEqual(response.orders,p.orders);
+ assert.equal((await worker.fetch(signed(path,loser),e)).status,404);
+ assert.equal((await worker.fetch(signed(path,winner),e)).status,200);
+ assert.equal((await publishV2()).status,409);
+});
+
+
+test("Verified Android link declarations contain only the configured testing package and signer",async()=>{
+ const e=env(),path=origin+"/.well-known/assetlinks.json";
+ assert.equal((await worker.fetch(new Request(path),e)).status,404);
+ e.APP_LINK_SHA256=Array(32).fill("AB").join(":");
+ const response=await worker.fetch(new Request(path),e);
+ assert.equal(response.status,200);const body=await response.json();
+ assert.equal(body[0].target.package_name,"com.izzyan.sgdeliveryplanner.testing.b914");
+ assert.deepEqual(body[0].target.sha256_cert_fingerprints,[e.APP_LINK_SHA256]);
+});

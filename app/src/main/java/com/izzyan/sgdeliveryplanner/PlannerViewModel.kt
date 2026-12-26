@@ -55,6 +55,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     var proofRequest by mutableStateOf<ProofRequest?>(null)
     var importOrdersDialog by mutableStateOf(false)
     internal var deliveryLinkDialog914 by mutableStateOf(false)
+    internal var pendingDeliveryLink915 by mutableStateOf<String?>(null)
 
     internal fun applyDeliveryBatch914(batch: DeliveryBatch914): String? {
         if (busy) return "Wait until the current action finishes."

@@ -23,6 +23,26 @@ internal fun DeliveryLinkDialog914(vm: PlannerViewModel) {
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    // A tapped HTTPS app link loads the protected preview automatically;
+    // the explicit import confirmation protects drafts and active delivery routes.
+    LaunchedEffect(vm.pendingDeliveryLink915) {
+        val incoming = vm.pendingDeliveryLink915 ?: return@LaunchedEffect
+        link = incoming
+        batch = null
+        loading = true
+        error = ""
+        try {
+            batch = DeliveryLinkClient914().fetch(incoming)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message?.takeIf { it.length <= 180 && !it.contains("https://") }
+                ?: "Could not load Delivery Link. Review the link and try again."
+        } finally {
+            loading = false
+            if (vm.pendingDeliveryLink915 == incoming) vm.pendingDeliveryLink915 = null
+        }
+    }
     LaunchedEffect(Unit) {
         fp = withContext(Dispatchers.IO) { runCatching { Identity909.fingerprint() }.getOrDefault("") }
     }

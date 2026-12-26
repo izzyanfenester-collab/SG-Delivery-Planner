@@ -46,6 +46,14 @@ class DeliveryLink914Test {
             assertTrue(runCatching{deliveryBatchId914(bad,origin)}.isFailure)
         }
     }
+    @Test fun incomingAppLinkRequiresExactTrustedHostAndOpaqueId() {
+        val link="https://sg-delivery-link-testing.izzyan-fenester.workers.dev/d/$id"
+        assertEquals(link, verifiedIncomingDeliveryLink915(link))
+        assertNull(verifiedIncomingDeliveryLink915(link+"?other=1"))
+        assertNull(verifiedIncomingDeliveryLink915(link.replace("https:", "http:")))
+        assertNull(verifiedIncomingDeliveryLink915(link.replace(".workers.dev", ".workers.dev.example")))
+        assertNull(verifiedIncomingDeliveryLink915(link.dropLast(1)))
+    }
     @Test fun wrongDeviceDuplicateExpiredAndMalformedOrdersFailClosed() {
         assertTrue(runCatching{decodeDeliveryBatch914(fixture().toString(),id,"b".repeat(64),now)}.isFailure)
         val expired=fixture().apply{addProperty("expires",now-1)}

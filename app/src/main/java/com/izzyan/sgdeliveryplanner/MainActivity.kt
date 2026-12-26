@@ -79,12 +79,29 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 class MainActivity : ComponentActivity() {
+    private var incomingDeliveryLink915 by mutableStateOf<String?>(null)
+    private var incomingDeliveryRevision915 by mutableStateOf(0)
+
+    private fun receiveDeliveryLink915(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        verifiedIncomingDeliveryLink915(intent.dataString)?.let {
+            incomingDeliveryLink915 = it
+            incomingDeliveryRevision915++
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveDeliveryLink915(intent)
+    }
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(englishAppContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveDeliveryLink915(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(8, 27, 51))
@@ -96,6 +113,13 @@ class MainActivity : ComponentActivity() {
         runCatching { OfflineMapUpdateScheduler.schedule(applicationContext) }
         setContent {
             val vm: PlannerViewModel = viewModel()
+            LaunchedEffect(incomingDeliveryRevision915) {
+                incomingDeliveryLink915?.let {
+                    vm.pendingDeliveryLink915 = it
+                    vm.deliveryLinkDialog914 = true
+                    incomingDeliveryLink915 = null
+                }
+            }
             // Dark mode is permanent, regardless of Android's system theme or old saved preferences.
             IzzDeliveryTheme(dark = true) { App(vm) }
         }
