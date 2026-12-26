@@ -9,10 +9,18 @@ const allowed=(fp,env)=>(env.ALLOWED_TEST_RUNNERS||"").split(",").map(x=>x.trim(
 const validOrigin=env=>/^https:\/\/sg-delivery-link-testing\.[a-z0-9-]+\.workers\.dev$/.test(env.PUBLIC_ORIGIN||"");
 const ttl=48*3600*1000;
 const constantEqual=(a,b)=>{if(a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;};
-async function publisher(req,env){
+async function adminPublisher(req,env){
  const token=req.headers.get("Authorization")||"";
  return !!env.PUBLISH_TOKEN && env.PUBLISH_TOKEN.length>=32 && token.length<512 && constantEqual(await sha(token),await sha("Bearer "+env.PUBLISH_TOKEN));
 }
+async function sellerPublisher(req,env){
+ const header=req.headers.get("Authorization")||"";
+ const match=/^Bearer ([0-9a-f]{64})$/.exec(header);
+ if(!match)return false;
+ try {const row=await env.DB.prepare("SELECT revoked FROM seller_credentials WHERE token_hash=?").bind(await sha(match[1])).first();return !!row&&row.revoked===0;}
+ catch{return false;}
+}
+const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),b=>b.toString(16).padStart(2,"0")).join("");
 function derToRaw(der) {
  // Java's SHA256withECDSA uses an ASN.1 DER SEQUENCE of two positive integers.
  if(der.length<8||der.length>72||der[0]!==0x30||der[1]!==der.length-2)throw Error("Bad proof");
@@ -54,7 +62,8 @@ async function cleanup(env,now){
  await env.DB.batch([
  env.DB.prepare("DELETE FROM batches WHERE expires <= ?").bind(now),
  env.DB.prepare("DELETE FROM awb_reservations WHERE expires <= ?").bind(now),
- env.DB.prepare("DELETE FROM nonces WHERE expires <= ?").bind(now)]);
+ env.DB.prepare("DELETE FROM nonces WHERE expires <= ?").bind(now),
+ env.DB.prepare("DELETE FROM seller_invites WHERE expires <= ?").bind(now)]);
 }
 export default {
  async fetch(req,env){
@@ -71,8 +80,45 @@ export default {
   // Never reveal delivery data on browser link previews.
   if(/^\/d\/[A-Za-z0-9_-]{43}$/.test(path)&&req.method==="GET")
     return new Response("SG Delivery TESTING. Open this link with the SG Delivery app. If your phone opens a browser, copy the link into Import Delivery Link.",{headers:{"Content-Type":"text/plain;charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"}});
+  // Only the testing administrator can approve a one-time seller enrollment.
+  if(path==="/v2/sellers/invite"&&req.method==="POST"){
+   if(!await adminPublisher(req,env))return reject(403,"Administrator authorization required");
+   try{
+    const body=await readBody(req);
+    if(typeof body?.label!=="string"||!body.label.trim()||body.label.length>80||/[\u0000-\u001f]/.test(body.label))return reject(400,"Enter a seller name");
+    const code=encode(crypto.getRandomValues(new Uint8Array(16))),sellerId=randomHex(16),expires=now+15*60*1000;
+    await env.DB.prepare("INSERT INTO seller_invites(code_hash,seller_id,label,expires,redeemed) VALUES(?,?,?,?,0)").bind(await sha(code),sellerId,body.label.trim(),expires).run();
+    return json({activationCode:code,sellerId,expires},201);
+   }catch{return reject(503,"Unable to create seller activation");}
+  }
+  // Excel activates once. The credential is returned directly to the signed-in
+  // Windows user and stored in Credential Manager; it is never shown in a cell.
+  if(path==="/v2/sellers/activate"&&req.method==="POST"){
+   let code;try{code=(await readBody(req)).activationCode;}catch{return reject(400,"Invalid activation code");}
+   if(typeof code!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(code))return reject(400,"Invalid activation code");
+   try{
+    const hash=await sha(code),invite=await env.DB.prepare("SELECT seller_id,label,expires,redeemed FROM seller_invites WHERE code_hash=?").bind(hash).first();
+    if(!invite||invite.redeemed!==0||invite.expires<=now)return reject(404,"Activation code invalid or expired");
+    const credential=randomHex(32),tokenHash=await sha(credential);
+    const result=await env.DB.batch([
+     env.DB.prepare("INSERT INTO seller_credentials(token_hash,seller_id,label,created,revoked) SELECT ?,seller_id,label,?,0 FROM seller_invites WHERE code_hash=? AND redeemed=0 AND expires>?").bind(tokenHash,now,hash,now),
+     env.DB.prepare("UPDATE seller_invites SET redeemed=? WHERE code_hash=? AND redeemed=0 AND expires>?").bind(now,hash,now)
+    ]);
+    if(result[0].meta.changes!==1||result[1].meta.changes!==1)return reject(404,"Activation code invalid or expired");
+    return json({credential,sellerId:invite.seller_id},201);
+   }catch{return reject(503,"Unable to activate seller");}
+  }
+  if(path==="/v2/sellers/revoke"&&req.method==="POST"){
+   if(!await adminPublisher(req,env))return reject(403,"Administrator authorization required");
+   try{
+    const id=(await readBody(req)).sellerId;
+    if(typeof id!=="string"||!/^[0-9a-f]{32}$/.test(id))return reject(400,"Invalid seller");
+    const r=await env.DB.prepare("UPDATE seller_credentials SET revoked=1 WHERE seller_id=? AND revoked=0").bind(id).run();
+    return json({revoked:r.meta.changes===1});
+   }catch{return reject(503,"Unable to revoke seller");}
+  }
   if((path==="/v1/batches"||path==="/v2/batches")&&req.method==="POST"){
-   if(!await publisher(req,env))return reject(403,"Publisher authorization required");
+   if(!await adminPublisher(req,env)&&!(path==="/v2/batches"&&await sellerPublisher(req,env)))return reject(403,"Publisher authorization required");
    let payload;try{payload=validateBatch(await readBody(req),path==="/v2/batches");}catch{return reject(400,"Invalid batch data. Review Excel and recalculate.");}
    if(payload.runnerFp!=="AUTO"&&!allowed(payload.runnerFp,env))return reject(403,"Runner is not authorized for testing");
    try{

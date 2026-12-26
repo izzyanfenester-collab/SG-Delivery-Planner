@@ -2,12 +2,32 @@ Attribute VB_Name = "SGDeliveryLink"
 Option Explicit
 ' SG Delivery #915 TESTING, Windows desktop Excel only.
 ' No workbook upload; only validated structured order fields are sent over HTTPS.
-' Session credential is not stored in the workbook, URLs, or logs.
+' The one-time seller credential is stored in Windows Credential Manager, never in the workbook.
 Private Const Origin As String = "https://sg-delivery-link-testing.izzyan-fenester.workers.dev"
 Private mPublisher As String
 Private mBusy As Boolean
 Private Const CredentialTarget As String = "SGDeliveryExcelTesting"
 #If VBA7 Then
+Private Type SellerCredential
+    Flags As Long
+    Kind As Long
+    TargetName As LongPtr
+    Comment As LongPtr
+    LastWrittenLow As Long
+    LastWrittenHigh As Long
+    BlobSize As Long
+#If Win64 Then
+    Padding As Long
+#End If
+    Blob As LongPtr
+    Persist As Long
+    AttributeCount As Long
+    Attributes As LongPtr
+    TargetAlias As LongPtr
+    UserName As LongPtr
+End Type
+Private Declare PtrSafe Function CredWriteW Lib "advapi32.dll" (ByRef credential As SellerCredential, ByVal flags As Long) As Long
+Private Declare PtrSafe Function CredDeleteW Lib "advapi32.dll" (ByVal target As LongPtr, ByVal credentialType As Long, ByVal flags As Long) As Long
 Private Declare PtrSafe Function CredReadW Lib "advapi32.dll" (ByVal target As LongPtr, ByVal credentialType As Long, ByVal flags As Long, ByRef credential As LongPtr) As Long
 Private Declare PtrSafe Sub CredFree Lib "advapi32.dll" (ByVal buffer As LongPtr)
 Private Declare PtrSafe Sub CopyMemory Lib "kernel32.dll" Alias "RtlMoveMemory" (ByVal destination As LongPtr, ByVal source As LongPtr, ByVal bytes As LongPtr)
@@ -35,6 +55,42 @@ Private Function StoredPublisherToken() As String
 Clean:
     If credential <> 0 Then CredFree credential
 #End If
+End Function
+
+Private Function PersistSellerCredential(ByVal credentialValue As String) As Boolean
+#If VBA7 Then
+    Dim entry As SellerCredential, accountName As String
+    accountName = "SG Delivery Seller"
+    entry.Kind = 1
+    entry.TargetName = StrPtr(CredentialTarget)
+    entry.BlobSize = LenB(credentialValue)
+    entry.Blob = StrPtr(credentialValue)
+    entry.Persist = 2 ' Current Windows user, local machine.
+    entry.UserName = StrPtr(accountName)
+    PersistSellerCredential = (CredWriteW(entry, 0) <> 0)
+#End If
+End Function
+
+Private Function ActivateSellerOnce() As String
+    Dim code As String, req As Object, re As Object, val As String
+    code = Trim$(InputBox("First use only: enter the seller activation code supplied by SG Delivery Admin. After activation, you only click Generate & Copy Link.", "Activate Seller"))
+    If code = "" Then Exit Function
+    Set re = CreateObject("VBScript.RegExp")
+    re.Pattern = "^[A-Za-z0-9_-]{22}$"
+    If Not re.Test(code) Then Err.Raise 5, , "Check your seller activation code."
+    Set req = CreateObject("WinHttp.WinHttpRequest.5.1")
+    req.Open "POST", Origin & "/v2/sellers/activate", False
+    req.SetTimeouts 10000, 10000, 20000, 40000
+    req.Option(6) = False
+    req.SetRequestHeader "Content-Type", "application/json"
+    req.Send "{""activationCode"":" & QuoteJson(code) & "}"
+    code = ""
+    If req.Status <> 201 Then Err.Raise 5, , "Seller activation code is invalid or expired. Contact admin."
+    re.Pattern = """credential""\s*:\s*""([0-9a-f]{64})"""
+    If Not re.Test(req.ResponseText) Then Err.Raise 5, , "Invalid activation response."
+    val = re.Execute(req.ResponseText)(0).SubMatches(0)
+    If Not PersistSellerCredential(val) Then Err.Raise 5, , "Windows could not save the seller registration. Contact admin."
+    ActivateSellerOnce = val
 End Function
 
 Public Sub GenerateCopyDeliveryLink()
@@ -96,10 +152,8 @@ Public Sub GenerateCopyDeliveryLink()
     payload = "{""schema"":1," & Pair("runnerFp", "AUTO") & "," & Pair("deliveryDate", datestr) & "," & Pair("start", startLoc) & "," & Pair("end", endLoc) & ",""orders"":[" & orders & "]}"
     If Len(payload) > 160000 Then Err.Raise 5, , "Batch is too large."
     If mPublisher = "" Then mPublisher = StoredPublisherToken()
-    If mPublisher = "" Then
-        mPublisher = Trim$(InputBox("Enter your private testing publisher access token. It stays in memory only for this Excel session.", "SG Delivery authorized seller"))
-    End If
-    If Len(mPublisher) < 32 Or Len(mPublisher) > 256 Then Err.Raise 5, , "Publisher access token required."
+    If mPublisher = "" Then mPublisher = ActivateSellerOnce()
+    If Len(mPublisher) <> 64 Then Err.Raise 5, , "Seller activation required."
     Set req = CreateObject("WinHttp.WinHttpRequest.5.1")
     req.Open "POST", Origin & "/v2/batches", False
     req.SetTimeouts 10000, 10000, 20000, 40000
@@ -107,7 +161,13 @@ Public Sub GenerateCopyDeliveryLink()
     req.SetRequestHeader "Content-Type", "application/json"
     req.SetRequestHeader "Authorization", "Bearer " & mPublisher
     req.Send payload
-    If req.Status = 403 Then mPublisher = "": Err.Raise 5, , "Publisher or runner authorization failed."
+    If req.Status = 403 Then
+        mPublisher = ""
+#If VBA7 Then
+        Call CredDeleteW(StrPtr(CredentialTarget), 1, 0)
+#End If
+        Err.Raise 5, , "Seller registration is no longer active. Contact admin."
+    End If
     If req.Status = 409 Then Err.Raise 5, , "AWB already assigned. Copy the existing link or contact admin."
     If req.Status <> 201 Then Err.Raise 5, , "Delivery link could not be generated. Review the batch and try again."
     result = req.ResponseText

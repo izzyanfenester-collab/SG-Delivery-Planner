@@ -92,3 +92,27 @@ test("Verified Android link declarations contain only the configured testing pac
  assert.equal(body[0].target.package_name,"com.izzyan.sgdeliveryplanner.testing.b914");
  assert.deepEqual(body[0].target.sha256_cert_fingerprints,[e.APP_LINK_SHA256]);
 });
+
+
+test("Seller activation is one-time, reusable credential is never a workbook input, revoke works",async()=>{
+ const e=env();
+ const call=(path,body,credential=token)=>worker.fetch(new Request(origin+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:credential?"Bearer "+credential:""},body:JSON.stringify(body)}),e);
+ assert.equal((await call("/v2/sellers/invite",{label:"Synthetic seller"},"")).status,403);
+ const invitation=await call("/v2/sellers/invite",{label:"Synthetic seller"});
+ assert.equal(invitation.status,201);
+ const invite=await invitation.json();
+ const [a,b]=await Promise.all([call("/v2/sellers/activate",{activationCode:invite.activationCode},""),call("/v2/sellers/activate",{activationCode:invite.activationCode},"")]);
+ assert.deepEqual([a.status,b.status].sort(),[201,404]);
+ const registration=await (a.status===201?a:b).json();
+ assert.match(registration.credential,/^[0-9a-f]{64}$/);
+ assert(!JSON.stringify(e.db.prepare("SELECT * FROM seller_credentials").get()).includes(registration.credential));
+ const batch=fixture(1);batch.runnerFp="AUTO";
+ assert.equal((await call("/v2/batches",batch,registration.credential)).status,201);
+ assert.equal((await call("/v1/batches",batch,registration.credential)).status,403);
+ assert.equal((await call("/v2/sellers/invite",{label:"Other"},registration.credential)).status,403);
+ assert.equal((await call("/v2/sellers/revoke",{sellerId:registration.sellerId})).status,200);
+ assert.equal((await call("/v2/batches",batch,registration.credential)).status,403);
+ const expired=await (await call("/v2/sellers/invite",{label:"Expired"})).json();
+ e.db.prepare("UPDATE seller_invites SET expires=0 WHERE seller_id=?").run(expired.sellerId);
+ assert.equal((await call("/v2/sellers/activate",{activationCode:expired.activationCode},"")).status,404);
+});
