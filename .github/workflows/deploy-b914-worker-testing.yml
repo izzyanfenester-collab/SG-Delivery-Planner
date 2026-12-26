@@ -1,0 +1,32 @@
+name: B914 Worker TESTING deployment
+on:
+  push:
+    branches:
+      - feature/build-914-cloudflare-dashboard-deploy
+    paths:
+      - .github/workflows/deploy-b914-worker-testing.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: b914-worker-testing-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/feature/build-914-cloudflare-dashboard-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify tested deployment bundle syntax and hash
+        run: |
+          node --check deliverylink914/dashboard-bundle.mjs
+          echo 'bebd7d8e0ed5b2f364c03c4f05dccf8484910149594f4d0be9f367c6e0648e2c  deliverylink914/dashboard-bundle.mjs' | sha256sum -c -
+      - name: Deploy only the B914 testing Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 1f003bf5fcb55df7a8a51e0f3d5f8603
+          CLOUDFLARE_API_TOKEN: ${{ secrets.SG_B914_CF_DEPLOY_TOKEN }}
+        run: npx --yes wrangler@4.177.0 deploy --config deliverylink914/wrangler.dashboard.toml --keep-vars
