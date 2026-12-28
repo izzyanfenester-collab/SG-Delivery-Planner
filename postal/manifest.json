@@ -1,21 +1,21 @@
 {
   "schema": 1,
-  "version": 20261221,
+  "version": 20261228,
   "postal_count": 124338,
   "archive": "singapore-postals.csv.gz",
-  "sha256": "2f3d67dc0ab05c556a6c7df443eb895959a5cdb1eb134395c2a00296839477f0",
-  "bytes": 1898134,
+  "sha256": "3624d10b6a1049412a55368c2bb514e83459c0110c2ab502e491d7c76982a8a7",
+  "bytes": 1898182,
   "source_counts": {
     "onemap_public_snapshot": 123874,
     "hdb_new": 0,
     "openstreetmap_new": 464,
     "hdb_total": 13509,
-    "openstreetmap_total": 70107
+    "openstreetmap_total": 70275
   },
   "sources": {
     "onemap_derived": "2026-02-15",
     "hdb": "d_16b157c52ed637edd6ba1232e026258d",
     "openstreetmap": "Geofabrik daily PBF"
   },
-  "updated_utc": "2026-12-21T07:20:28.820630+00:00"
+  "updated_utc": "2026-12-28T08:10:04.972733+00:00"
 }
