@@ -68,7 +68,14 @@ private fun summaryReportFields(plan: Plan): List<Pair<String, String>> {
         "Tax" to formatTax(plan),
         "Rate" to plan.exchangeRate,
         "Remark" to plan.remark
-    )
+    ) + if(plan.sellerBatchId!=null) {
+        val c=sellerCollections(plan)
+        fun sgd(cents:Long)="SGD "+java.math.BigDecimal.valueOf(cents,2).toPlainString()
+        listOf("Runner COD (expected)" to sgd(c.filter{it.payment=="COD"}.sumOf{it.cents}),
+            "Runner PayNow (legacy estimate)" to sgd(c.filter{it.payment=="PAYNOW"}.sumOf{it.cents}),
+            "Seller receipts at delivery" to sgd(c.sumOf{it.sellerReceivedCents}),
+            "Payment note" to "Amounts recorded at delivery; later seller payment changes require reconciliation.")
+    }else emptyList()
 }
 
 fun buildSummaryReport(plan: Plan): String = buildString {

@@ -102,7 +102,7 @@ internal class LiveFirestore(
   check(!membershipActive(seller)){"Seller membership is still active"}
  }
  private fun folder(seller:String,box:String):String{
-  val runner=requireNotNull(auth).uid;require(liveId.matches(seller)&&liveId.matches(runner)&&box in setOf("toRunner","toSeller"))
+  val runner=requireNotNull(auth).uid;require(liveId.matches(seller)&&liveId.matches(runner)&&box in setOf("toRunner","toSeller","toRunnerPayment"))
   return "workspaces/$seller/runners/$runner/$box"
  }
  private fun packet(d:JSONObject):LivePacket{
@@ -111,21 +111,23 @@ internal class LiveFirestore(
   require(liveSha.matches(p.id)&&d.getString("name").endsWith("/"+p.id)&&liveId.matches(p.batch)&&p.size in 1..LIVE_MAX&&p.parts==(p.size+LIVE_CHUNK-1)/LIVE_CHUNK)
   Instant.parse(p.published);return p
  }
- fun list(seller:String,since:String):List<LivePacket>{
-  val parent=folder(seller,"toRunner").removeSuffix("/toRunner")
-  val q=JSONObject().put("from",JSONArray().put(JSONObject().put("collectionId","toRunner")))
+ fun list(seller:String,since:String,box:String="toRunner"):List<LivePacket>{
+  require(box in setOf("toRunner","toRunnerPayment"))
+  val parent=folder(seller,box).removeSuffix("/"+box)
+  val q=JSONObject().put("from",JSONArray().put(JSONObject().put("collectionId",box)))
    .put("orderBy",JSONArray().put(JSONObject().put("field",JSONObject().put("fieldPath","published")).put("direction","ASCENDING"))).put("limit",500)
   if(since.isNotEmpty()){Instant.parse(since);q.put("where",JSONObject().put("fieldFilter",JSONObject().put("field",JSONObject().put("fieldPath","published")).put("op","GREATER_THAN_OR_EQUAL").put("value",liveTime(since))))}
   val list=JSONArray(fs("POST","/$parent:runQuery",JSONObject().put("structuredQuery",q)))
   return (0 until list.length()).mapNotNull{list.getJSONObject(it).optJSONObject("document")?.let(::packet)}
  }
- fun acknowledgeRoute(seller:String,p:LivePacket){
-  val path=folder(seller,"toRunner")+"/"+p.id
+ fun acknowledgeRoute(seller:String,p:LivePacket,box:String="toRunner"){
+  require(box in setOf("toRunner","toRunnerPayment"))
+  val path=folder(seller,box)+"/"+p.id
   fs("PATCH","/$path?updateMask.fieldPaths=runnerReceived",JSONObject().put("fields",liveFields("runnerReceived" to liveBoolean(true))))
  }
- fun fetch(seller:String,p:LivePacket):ByteArray{
-  require(p.kind=="route"&&p.size in 1..LIVE_MAX&&p.parts==(p.size+LIVE_CHUNK-1)/LIVE_CHUNK&&liveSha.matches(p.id))
-  val folder=folder(seller,"toRunner")+"/"+p.id;val out=java.io.ByteArrayOutputStream(p.size)
+ fun fetch(seller:String,p:LivePacket,box:String="toRunner"):ByteArray{
+  require((box=="toRunner"&&p.kind=="route"||box=="toRunnerPayment"&&p.kind=="payment")&&p.size in 1..LIVE_MAX&&p.parts==(p.size+LIVE_CHUNK-1)/LIVE_CHUNK&&liveSha.matches(p.id))
+  val folder=folder(seller,box)+"/"+p.id;val out=java.io.ByteArrayOutputStream(p.size)
   for(i in 0 until p.parts){val f=get("$folder/chunks/$i").getJSONObject("fields")
    val b=Base64.getDecoder().decode(f.fieldText("data","bytesValue"));require(b.size in 1..LIVE_CHUNK&&out.size()+b.size<=p.size);out.write(b)}
   val bytes=out.toByteArray();require(bytes.size==p.size&&sellerSHA(bytes)==p.id){"Cloud route checksum mismatch"};return bytes

@@ -25,7 +25,8 @@ internal data class RunnerLiveState(
  var config:LiveProject?=null,var uid:String="",var refresh:String="",var seller:String="",var pendingInvite:String="",
  var cursor:String="",var seen:MutableSet<String> = linkedSetOf(),var routes:MutableMap<String,String> = linkedMapOf(),
  var sent:MutableMap<String,String> = linkedMapOf(),var last:String="",var notice:String="Not paired",
- var owners:MutableMap<String,String> = linkedMapOf(),var unpairPending:Boolean=false
+ var owners:MutableMap<String,String> = linkedMapOf(),var unpairPending:Boolean=false,
+ var paymentCursor:String="",var paymentSeen:MutableSet<String> = linkedSetOf()
 )
 // Auth refresh token never enters Room route/history backup. Encrypt app-private state using Android Keystore.
 internal class RunnerLiveStorage(private val context:Context){
@@ -67,7 +68,7 @@ internal fun verifyCompletedForUnpair(plans:List<Plan>){
 }
 internal data class LiveResultUpload(val manifest:SellerResultManifest,val files:Map<String,String>)
 internal data class LiveSummaryUpload(val batchId:String,val routeSha256:String,val at:String,val delivered:Int,val onHold:Int,val pending:Int,val total:Int,
- val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String,val report:String)
+ val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String,val report:String, val paymentSyncVersion:Int=1,val sellerDirectCents:Long=0,val collections:List<SellerCollectionRow> = emptyList())
 internal fun liveProofCopy(store:OrderProofStore,id:String):ByteArray{
  val file=store.file(id)?:error("Saved proof is missing")
  if(file.length() in 1..(220*1024))return file.readBytes()
@@ -84,9 +85,10 @@ internal fun liveSummary(plan:Plan):LiveSummaryUpload?{
  val time=sellerResultTime(plan.summarySavedAt?:plan.reviewedFinishedAt?:plan.actualCompletion);if(time.isEmpty())return null
  val delivered=plan.stops.filter{normalizedStatus(it.status)=="DELIVERED"}
  val hold=plan.stops.count{normalizedStatus(it.status)=="ON_HOLD"}
- fun total(payment:String)=delivered.filter{it.order?.paymentStatus==payment}.sumOf{it.order?.parcelPrice?.movePointRight(2)?.longValueExact()?:0}
+ val collections=sellerCollections(plan)
+ fun total(payment:String)=collections.filter{it.payment==payment}.sumOf{it.cents}
  return LiveSummaryUpload(requireNotNull(plan.sellerBatchId),requireNotNull(plan.sellerRouteSha),time,delivered.size,hold,plan.stops.size-delivered.size-hold,
- plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan).take(4096))
+ plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan).take(4096),1,collections.sumOf{it.sellerReceivedCents},collections)
 }
 internal class RunnerLiveService(private val context:Context,private val repo:Repository){
  companion object{private val mutex=Mutex(); @Volatile private var cachedAuth:LiveAuth?=null}
@@ -187,6 +189,29 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
     if(p.published!=s.cursor){s.cursor=p.published;s.seen.clear()}
     s.seen.add(p.id);s.routes[routeId]=x.digest;s.owners[routeId]=s.seller;storage.save(s)
    }
+   // Old production rules do not recognize this separate mailbox. Do not block existing
+   // route/result sync; keep payment cursor intact and clearly report its unavailable status.
+   var paymentWarning=""
+   try{
+    for(p in c.list(s.seller,s.paymentCursor,"toRunnerPayment")){
+     if(p.published==s.paymentCursor&&p.id in s.paymentSeen)continue
+     require(p.kind=="payment")
+     if(!p.purged){
+      require(p.parts==1&&p.size<=65536)
+      val raw=c.fetch(s.seller,p,"toRunnerPayment")
+      val x=readSellerPayment(raw);require(x.batchId==p.batch)
+      val id=s.routes.entries.singleOrNull{it.value==x.routeSha256}?.key
+      if(id==null){paymentWarning=" · payment waiting for matching route";break}
+      require(s.owners[id]==s.seller)
+      if(!repo.dao.applyPaymentPacket(id,s.seller,raw)){paymentWarning=" · payment waiting for matching saved route";break}
+      c.acknowledgeRoute(s.seller,p,"toRunnerPayment")
+     }
+     if(p.published!=s.paymentCursor){s.paymentCursor=p.published;s.paymentSeen.clear()}
+     s.paymentSeen.add(p.id);storage.save(s)
+    }
+   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
+    paymentWarning=if(e is LiveHttpException&&e.code==403) " · payment sync unavailable on this server" else " · payment update waiting for review/retry"
+   }
    // Durable Room history is the outbox. Compare per-row immutable content hashes after each locally committed update,
    // so after airplane mode, process death, or reboot the same result resumes without duplicate status/proofs.
    for((id,digest) in s.routes.toMap()){
@@ -227,7 +252,7 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
      if(s.sent[slot]!=h){c.send(s.seller,"summary",batch,raw);s.sent[slot]=h;storage.save(s)}
     }
    }
-   s.last=java.time.Instant.now().toString();s.notice=if(proofPending)"Connected · proof waiting or use manual Share Results" else "Connected · last sync "+s.last;storage.save(s);newIds
+   s.last=java.time.Instant.now().toString();s.notice=if(proofPending)"Connected · proof waiting or use manual Share Results" else "Connected · last sync "+s.last;s.notice+=paymentWarning;storage.save(s);newIds
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
    s.notice="Waiting to sync · "+(e.message?:"Retry when online");storage.save(s);throw e
   }

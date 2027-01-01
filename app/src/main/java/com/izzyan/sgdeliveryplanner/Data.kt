@@ -38,6 +38,19 @@ private inline fun checkPlanning(condition: Boolean, message: () -> String) {
   saveMetadata() // An exception rolls back every inserted route.
   return inserted
  }
+ @Transaction
+ suspend fun savePreservingSellerPayment(plan:Plan):Plan {
+  val saved=route(plan.id)?.let{PlanJson.decode(it.json)}
+  val merged=mergeSellerPayments(plan,saved)
+  save(SavedRoute(merged.id,PlanJson.encode(merged),merged.created));return merged
+ }
+ @Transaction
+ suspend fun applyPaymentPacket(id:String,workspace:String,raw:ByteArray):Boolean{
+  val saved=route(id)?:return false
+  val old=PlanJson.decode(saved.json);val updated=applySellerPayment(old,workspace,readSellerPayment(raw))
+  if(updated!=old)save(SavedRoute(updated.id,PlanJson.encode(updated),updated.created))
+  return true
+ }
  @Query("DELETE FROM routes WHERE id IN (:ids)") suspend fun deleteRoutes(ids:List<String>)
  @Query("SELECT * FROM routes WHERE id=:id") suspend fun route(id:String): SavedRoute?
 }
@@ -83,7 +96,7 @@ class Repository(context:Context) {
   }
  }
 
- suspend fun save(plan:Plan) = dao.save(SavedRoute(plan.id,PlanJson.encode(plan),plan.created))
+ suspend fun save(plan:Plan):Plan = dao.savePreservingSellerPayment(plan)
  fun decode(r:SavedRoute): Plan = PlanJson.decode(r.json)
  suspend fun resolve(postal:String):Place {
   val indexed=offlinePostals.find(postal)

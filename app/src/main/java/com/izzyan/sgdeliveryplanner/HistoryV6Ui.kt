@@ -220,7 +220,7 @@ internal fun V6DeliveryCard(stop: Stop, index: Int, onReport: () -> Unit) {
     val shape = RoundedCornerShape(SGDimensions.RadiusCard)
 
     DeliveryStatusStampFrame("History", stop.status,
-        hasPaymentStamp = stop.order?.paymentStatus?.uppercase(Locale.ENGLISH) in listOf("COD", "PAYNOW")) { stamp ->
+        hasPaymentStamp = effectivePayment(stop.order)?.uppercase(Locale.ENGLISH) in listOf("COD", "PAYNOW")) { stamp ->
     Column(
         Modifier.fillMaxWidth().clip(shape)
             .background(SGColors.Card)
@@ -253,7 +253,7 @@ internal fun V6DeliveryCard(stop: Stop, index: Int, onReport: () -> Unit) {
                     fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             }
-            if (stop.order?.paymentStatus?.uppercase(Locale.ENGLISH) in listOf("COD", "PAYNOW")) {
+            if (effectivePayment(stop.order)?.uppercase(Locale.ENGLISH) in listOf("COD", "PAYNOW")) {
                 Box(stamp.anchor("payment")) { PaymentModeStamp(stop.order, size = 70.dp) }
             }
         }
@@ -261,6 +261,7 @@ internal fun V6DeliveryCard(stop: Stop, index: Int, onReport: () -> Unit) {
             color = V6White, fontSize = 15.sp, lineHeight = 23.sp)
         Text("Parcel Price : " + orderPrice(stop.order),
             color = V6White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        sellerPaymentLabel(stop.order)?.let{Text(it,color=if(sellerConfirmedPaid(stop.order))SGColors.Success else V6Gold,fontWeight=FontWeight.Bold)}
         // Both proof thumbnails sit directly below Parcel Price.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top) {

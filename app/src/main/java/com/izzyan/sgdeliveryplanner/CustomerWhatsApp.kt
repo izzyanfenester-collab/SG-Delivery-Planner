@@ -29,7 +29,7 @@ fun orderMessageDraft(order: CustomerOrder): String? =
 
 /** Only the selected stop's data is used. Payment method is not payment confirmation. */
 fun deliveryPaymentMethod(order: CustomerOrder): String? =
-    order.paymentStatus?.trim()?.uppercase(Locale.ENGLISH)?.takeIf { it == "COD" || it == "PAYNOW" }
+    effectivePayment(order)?.trim()?.uppercase(Locale.ENGLISH)?.takeIf { it == "COD" || it == "PAYNOW" }
 
 /** Compare only labelled order totals, not unrelated item quantities or phone numbers. */
 fun deliveryMessageMismatch(order: CustomerOrder): String? {
@@ -37,7 +37,7 @@ fun deliveryMessageMismatch(order: CustomerOrder): String? {
     val totalLabel = Regex("(?i)^[^\\p{L}\\p{N}]*(?:Total|Amount)\\s*:\\s*(.*)$")
     val amountPattern = Regex("(?i)^(?:S\\$\\s*|SGD\\s*|\\$\\s*)?([0-9]+(?:\\.[0-9]{1,2})?)(?![0-9.])")
     val modePattern = Regex("(?i)\\b(COD|PAYNOW)\\b")
-    val method = deliveryPaymentMethod(order)
+    val method = order.paymentStatus?.trim()?.uppercase(Locale.ENGLISH)
     for (line in original.lineSequence()) {
         val total = totalLabel.matchEntire(line.trim())?.groupValues?.get(1) ?: continue
         val rawMethod = modePattern.find(total)?.value?.uppercase(Locale.ENGLISH)
@@ -83,8 +83,8 @@ internal fun cleanOutgoingOrderDetails(original: String): String {
 fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): String? {
     val order = stop.order ?: return null
     val original = order.originalMessage?.takeIf { it.isNotBlank() }?.let(::cleanOutgoingOrderDetails)?.takeIf { it.isNotBlank() } ?: return null
-    val method = deliveryPaymentMethod(order)
-    val amount = order.parcelPrice
+    val method = if(sellerConfirmedPaid(order)) "PAYNOW" else deliveryPaymentMethod(order)
+    val amount = if(order.sellerPayment!=null) java.math.BigDecimal.valueOf(sellerOutstanding(order),2) else order.parcelPrice
     if (method == "COD" && (amount == null || amount.signum() < 0)) return null
     val eta = deliveryDraftEta(stop, method == "COD")
     val thanks = "Thank you for your purchase with us! 🙏 We truly appreciate your support. We hope to serve you again for your next order. 😊"
@@ -99,7 +99,7 @@ fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): 
             appendLine("Hi! Your parcel is out for delivery today.")
             if (method == "PAYNOW") {
                 appendLine()
-                appendLine(if (payNowConfirmed) "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment method: PayNow*")
+                appendLine(if (sellerConfirmedPaid(order)) "💰 *Payment: Paid (No payment needed)*" else if (order.sellerAwb!=null) "💰 *Payment method: PayNow · payment pending*" else if (payNowConfirmed) "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment method: PayNow*")
             }
             eta?.let { appendLine("⏰ *ETA: $it*") }
             appendLine()

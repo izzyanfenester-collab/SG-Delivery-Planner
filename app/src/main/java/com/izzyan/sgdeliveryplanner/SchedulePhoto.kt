@@ -50,9 +50,9 @@ private fun photoTime(value: String): String =
  */
 internal fun schedulePhotoRows(plan: Plan, sellerAreas: Map<String,String> = emptyMap()): List<SchedulePhotoRow> =
     enrichSellerAreas(plan,sellerAreas).stops.mapIndexed { index, stop ->
-        val paymentMode = stop.order?.paymentStatus
+        val paymentMode = effectivePayment(stop.order)
             ?.trim()?.uppercase(Locale.ENGLISH)
-            ?.takeIf { it == "COD" || it == "PAYNOW" } ?: "-"
+            ?.takeIf { it == "COD" || it == "PAYNOW" || it == "PAYLATER" } ?: "-"
         SchedulePhotoRow((index + 1).toString(), SchedulePhotoFields902.supplier(stop.order), stop.place.postal,
             stop.order?.customerName?.trim()?.takeIf { it.isNotEmpty() } ?: "—",
             SchedulePhotoFields902.price(stop.order), paymentMode, stop.place.area, photoTime(stop.arrival), photoTime(stop.leave))

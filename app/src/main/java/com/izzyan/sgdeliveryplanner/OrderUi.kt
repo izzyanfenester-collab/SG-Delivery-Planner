@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -390,7 +391,7 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
     var selected by remember(stop.orderId) { mutableStateOf(WhatsAppChoice.PERSONAL) }
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
         order.sellerAwb?.let{Text("AWB : $it",color=PremiumGold)}
-        if(order.paymentStatus=="PAYLATER")Text("PAYLATER · seller collection pending",color=PremiumGold)
+        sellerPaymentLabel(order)?.let{Text(it,color=if(sellerConfirmedPaid(order))SGColors.Success else PremiumGold,fontWeight=FontWeight.Bold)}
         Text("Customer : ${order.customerName ?: "—"}")
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Phone : ${displayCustomerPhone(order.phoneNumber)}",Modifier.weight(1f))
@@ -446,7 +447,8 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
         }
     }
     fun selectPayment() {
-        if (deliveryPaymentMethod(order) == "PAYNOW") confirming = true
+        if (sellerConfirmedPaid(order)) launchDraft(true)
+        else if (deliveryPaymentMethod(order) == "PAYNOW"&&order.sellerAwb==null) confirming = true
         else launchDraft(false)
     }
     Button(

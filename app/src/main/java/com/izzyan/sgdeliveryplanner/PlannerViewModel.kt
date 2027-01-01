@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -175,7 +176,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val current = route?.takeIf { it.id == request.routeId } ?: error("Route changed. Open the correct order and try again.")
                 val old = current.stops.single { it.orderId == request.orderId }.order
                 val updated = updateOrderProof(current,request.orderId,request.kind,requireNotNull(newId),LocalDateTime.now(singapore).toString())
-                repo.save(updated); route = updated; wakeLive()
+                route = repo.save(updated); wakeLive()
                 newId = null
                 val oldId = if (request.kind == ProofKind.PAYMENT) old?.paymentProofFileId else old?.proofFileId
                 if (updated.stops.none { it.order?.paymentProofFileId == oldId || it.order?.proofFileId == oldId }) {
@@ -311,6 +312,21 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     }
 
     init {
+        // Room invalidation covers the background worker as well as foreground polling.
+        viewModelScope.launch {
+            history.collect { records ->
+                route?.let { current ->
+                    records.firstOrNull{it.id==current.id}?.let { record ->
+                        val merged=mergeSellerPayments(current,repo.decode(record))
+                        if(merged!=current)route=merged
+                    }
+                }
+                reportPreview?.let{current->records.firstOrNull{it.id==current.id}?.let{record->
+                    val merged=mergeSellerPayments(current,repo.decode(record))
+                    if(merged!=current)reportPreview=merged
+                }}
+            }
+        }
         viewModelScope.launch {
             livePaired=liveService.paired();liveStatus=liveService.stateNotice()
             if(livePaired){runCatching{scheduleRunnerLive(getApplication())};startLivePolling()}
@@ -641,8 +657,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             try {
                 val updated = reviewStop(planned, action, actionTime, holdReason, holdNote)
                 // Persist before advancing the visible stop so a failed save does not lose a delivery action.
-                repo.save(updated)
-                route = updated
+                route = repo.save(updated)
                 wakeLive()
                 // Delivery completion and report updates are intentionally silent.
                 if (activeDeliveryPlan(updated) == null) {
@@ -675,8 +690,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                     stops[index] = stops[index].copy(reviewedAt = null)
                     planned.copy(stops = stops, current = index, reviewedFinishedAt = null)
                 }
-                repo.save(updated)
-                route = updated
+                route = repo.save(updated)
                 wakeLive()
                 if (activeDeliveryPlan(updated) != null) {
                     prefs.edit().putString("active", updated.id).apply()
@@ -724,15 +738,15 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val updated = planned.copy(cashOnHand = normalizedCash, tax = normalizedTax, historicalTaxRm = null,
                     exchangeRate = normalizedRate, remark = remark.trim().take(1000),
                     summarySavedAt = LocalDateTime.now().toString())
-                repo.save(updated)
+                val saved = repo.save(updated)
                 latestExchangeRate = normalizedRate
                 prefs.edit().putString("exchangeRate", normalizedRate).apply()
-                route = updated
+                route = saved
                 wakeLive()
-                clearCompletedSelection(updated)
+                clearCompletedSelection(saved)
                 message = ""
                 notice = "Summary saved."
-                reportPreview = updated
+                reportPreview = saved
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = englishError(e, "Could not save your summary. Please try again.") }
             finally { busy = false }
