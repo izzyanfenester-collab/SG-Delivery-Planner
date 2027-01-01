@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -176,7 +177,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val current = route?.takeIf { it.id == request.routeId } ?: error("Route changed. Open the correct order and try again.")
                 val old = current.stops.single { it.orderId == request.orderId }.order
                 val updated = updateOrderProof(current,request.orderId,request.kind,requireNotNull(newId),LocalDateTime.now(singapore).toString())
-                route = repo.save(updated); wakeLive()
+                route = mergeSellerPayments(repo.save(updated),route,freeze=false); wakeLive()
                 newId = null
                 val oldId = if (request.kind == ProofKind.PAYMENT) old?.paymentProofFileId else old?.proofFileId
                 if (updated.stops.none { it.order?.paymentProofFileId == oldId || it.order?.proofFileId == oldId }) {
@@ -314,7 +315,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     init {
         // Room invalidation covers the background worker as well as foreground polling.
         viewModelScope.launch {
-            history.collect { records ->
+            combine(history,snapshotFlow{route?.id to reportPreview?.id}){records,_->records}.collect { records ->
                 route?.let { current ->
                     records.firstOrNull{it.id==current.id}?.let { record ->
                         val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
@@ -657,7 +658,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             try {
                 val updated = reviewStop(planned, action, actionTime, holdReason, holdNote)
                 // Persist before advancing the visible stop so a failed save does not lose a delivery action.
-                route = repo.save(updated)
+                route = mergeSellerPayments(repo.save(updated),route,freeze=false)
                 wakeLive()
                 // Delivery completion and report updates are intentionally silent.
                 if (activeDeliveryPlan(updated) == null) {
@@ -690,7 +691,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                     stops[index] = stops[index].copy(reviewedAt = null)
                     planned.copy(stops = stops, current = index, reviewedFinishedAt = null)
                 }
-                route = repo.save(updated)
+                route = mergeSellerPayments(repo.save(updated),route,freeze=false)
                 wakeLive()
                 if (activeDeliveryPlan(updated) != null) {
                     prefs.edit().putString("active", updated.id).apply()
@@ -741,12 +742,12 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val saved = repo.save(updated)
                 latestExchangeRate = normalizedRate
                 prefs.edit().putString("exchangeRate", normalizedRate).apply()
-                route = saved
+                route = mergeSellerPayments(saved,route,freeze=false)
                 wakeLive()
                 clearCompletedSelection(saved)
                 message = ""
                 notice = "Summary saved."
-                reportPreview = saved
+                reportPreview = mergeSellerPayments(saved,route,freeze=false)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = englishError(e, "Could not save your summary. Please try again.") }
             finally { busy = false }
