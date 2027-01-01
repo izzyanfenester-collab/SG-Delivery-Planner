@@ -23,6 +23,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root,body;
     private TextView status;
     private AdminClient client;
+    private SellerAdminClient sellerClient;
     private String fingerprint="";
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler timer=new Handler(Looper.getMainLooper());
@@ -70,9 +71,9 @@ public final class MainActivity extends Activity {
         setContentView(root);root.requestApplyInsets();
     }
     private void showLocked(){
-        unlocked=false;session++;authUntil=0;busy=false;
+        unlocked=false;session++;authUntil=0;busy=false;sellerClient=null;
         if(activeDialog!=null){activeDialog.dismiss();activeDialog=null;}
-        frame("V1.1 Official • Administrator only");
+        frame("V1.2 TESTING • Administrator only");
         LinearLayout c=card();add(c,text("Device security",20,white,true),0);
         add(c,text("Unlock using your Android screen lock. Your admin key never leaves this phone.",15,muted,false),8);
         KeyguardManager kg=getSystemService(KeyguardManager.class);
@@ -131,7 +132,7 @@ public final class MainActivity extends Activity {
     }
     private void showHome(){
         if(!validSession()){showLocked();return;}
-        frame("V1.1 Official • Runner access");
+        frame("V1.2 TESTING • Administrator only");
         status.setText("Phone unlocked • 4-minute session");
         LinearLayout c=card();add(c,text("Runner activation",20,white,true),0);
         add(c,text("Create a single-use code valid for 15 minutes.",14,muted,false),6);
@@ -139,11 +140,127 @@ public final class MainActivity extends Activity {
         LinearLayout d=card();add(d,text("Registered devices",20,white,true),0);
         add(d,text("Review activity, restore access or remove a runner device.",14,muted,false),6);
         button(d,"Manage devices",false,this::list);add(body,d,12);
+        LinearLayout sc=card();add(sc,text("Seller accounts",20,white,true),0);add(sc,text("Create separate seller logins. Seller data and runner assignments stay private.",14,muted,false),6);button(sc,"Manage Sellers",true,this::manageSellers);add(body,sc,12);
         LinearLayout h=card();add(h,text("Service status",20,white,true),0);TextView details=text("Not checked yet",15,muted,false);add(h,details,7);
         button(h,"Check live backend",false,()->request("status",new JSONObject(),r->{
             JSONObject stats=r.optJSONObject("traffic");details.setText("API: "+r.optString("api")+"\nRegistry: "+r.optString("registry")+"\nTraffic refreshes since restart: "+(stats==null?"Unknown":stats.optLong("completed",0))+"\nRefresh failures since restart: "+(stats==null?"Unknown":stats.optLong("failures",0)));
         }));add(body,h,12);
         button(body,"Lock admin panel",false,this::showLocked);
+    }
+    private interface SellerAction {JSONObject execute(SellerAdminClient c)throws Exception;}
+    private void sellerRequest(SellerAction action,Result result){
+        if(!validSession()){showLocked();return;}
+        if(busy)return;
+        busy=true;long id=session;status.setText("Connecting to private seller registry…");
+        SellerAdminClient existing=sellerClient;
+        worker.execute(()->{
+            try{
+                SellerAdminClient c=existing==null?new SellerAdminClient(this):existing;
+                JSONObject data=action.execute(c);
+                runOnUiThread(()->{
+                    if(destroyed||id!=session)return;
+                    busy=false;if(!validSession()){showLocked();return;}
+                    sellerClient=c;status.setText("Firebase Spark • RM0");
+                    try{result.show(data);}catch(Exception e){status.setText("Unexpected response. Reopen Manage Sellers.");}
+                });
+            }catch(Exception e){runOnUiThread(()->{
+                if(destroyed||id!=session)return;busy=false;
+                if(e instanceof UserNotAuthenticatedException){showLocked();return;}
+                if(e instanceof SellerAdminClient.ApiError){
+                    SellerAdminClient.ApiError a=(SellerAdminClient.ApiError)e;
+                    if("SELLER_EXISTS".equals(a.code)||"EMAIL_ALREADY_REGISTERED".equals(a.code))status.setText("That email already exists. No seller access was changed.");
+                    else if("TEST_EMAIL_DISABLED".equals(a.code))status.setText("TESTING uses reserved demo email addresses. No reset email sent.");
+                    else if("PENDING_SETUP".equals(a.code))status.setText("Resume the unfinished seller setup first.");
+                    else if(a.status==403||a.status==401)status.setText("Admin authorization was rejected. Check the dedicated admin login.");
+                    else if(a.status==429)status.setText("Free service quota reached. Retry later.");
+                    else status.setText("Request not confirmed. Reopen Manage Sellers to review or resume setup.");
+                }else status.setText("Connection not confirmed. Reopen Manage Sellers to review or resume setup.");
+            });}
+        });
+    }
+    private void manageSellers(){
+        sellerRequest(c->new JSONObject().put("connected",c.connected()).put("pending",c.pending())
+            .put("rows",c.connected()?c.sellers():new JSONArray()),r->{
+            if(r.getBoolean("connected"))showSellers(r.getJSONArray("rows"),r.getBoolean("pending"));
+            else showSellerAdminConnect();
+        });
+    }
+    private EditText field(String hint,boolean password){
+        EditText e=new EditText(this);e.setHint(hint);e.setTextColor(white);e.setHintTextColor(muted);
+        e.setSingleLine(true);e.setInputType(InputType.TYPE_CLASS_TEXT|(password?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS));
+        e.setPadding(dp(12),dp(8),dp(12),dp(8));e.setBackground(bg(Color.rgb(29,49,72),10));return e;
+    }
+    private void showSellerAdminConnect(){
+        frame("Manage Sellers • TESTING");
+        status.setText("Dedicated admin login • Spark RM0");
+        LinearLayout c=card();add(c,text("Connect seller administration",20,white,true),0);
+        add(c,text("Sign in once after unlocking the phone. Your runner activation credentials are unchanged. Only the authorized seller administrator can access this list.",14,muted,false),8);
+        EditText email=field("Admin email",false);email.setText("admin-testing@sgdelivery.example");email.setEnabled(false);
+        add(c,email,12);EditText password=field("Admin password",true);add(c,password,8);
+        button(c,"Connect",true,()->{
+            String p=password.getText().toString(),mail=email.getText().toString();if(p.isEmpty()){password.setError("Enter admin password");return;}
+            password.setText("");
+            sellerRequest(client->{client.connect(mail,p);return new JSONObject().put("rows",client.sellers()).put("pending",client.pending());},
+                r->showSellers(r.getJSONArray("rows"),r.getBoolean("pending")));
+        });
+        add(body,c,14);button(body,"Back to dashboard",false,this::showHome);
+    }
+    private void showSellers(JSONArray rows,boolean pending)throws Exception{
+        frame("Manage Sellers • TESTING");status.setText(rows.length()+" seller account(s) • Spark RM0");
+        add(body,text("DEMO ONLY: use @sgdelivery.example addresses. Do not import real customer orders in this version.",14,gold,true),8);
+        if(pending){button(body,"Resume unfinished seller setup",true,this::resumeSeller);}
+        else button(body,"Add Seller · Generate Password",true,this::addSellerDialog);
+        button(body,"Refresh sellers",false,this::manageSellers);
+        for(int i=0;i<rows.length();i++){
+            JSONObject v=rows.getJSONObject(i);String uid=v.getString("uid"),mail=v.getString("email"),name=v.getString("name"),rev=v.getString("revision");
+            boolean active=v.getBoolean("active");LinearLayout c=card();
+            add(c,text(name,19,white,true),0);add(c,text(mail,14,muted,false),5);
+            add(c,text(active?"● ACTIVE":"● REVOKED",14,active?Color.rgb(83,226,139):Color.rgb(255,120,120),true),8);
+            button(c,active?"Revoke seller access":"Restore seller access",false,()->confirmSellerAccess(uid,rev,name,!active));
+            button(c,"Reset password",false,()->confirmSellerReset(mail,name));add(body,c,12);
+        }
+        if(rows.length()==0)add(body,text("No sellers yet. Create an independent demo account to get started.",15,muted,false),14);
+        button(body,"Back to dashboard",false,this::showHome);
+    }
+    private void addSellerDialog(){
+        LinearLayout c=card();EditText name=field("Seller / company name",false);name.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        add(c,name,0);EditText email=field("seller1@sgdelivery.example",false);add(c,email,8);
+        add(c,text("A strong password will be generated. The account will have its own private seller workspace.",14,muted,false),8);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Add seller account").setView(c).setNegativeButton("Cancel",null).setPositiveButton("Generate Password",null).create();
+        activeDialog=d;d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+            String label=name.getText().toString().trim(),mail=SellerAdminClient.normalizeEmail(email.getText().toString());
+            if(label.isEmpty()||label.length()>80){name.setError("Enter seller name");return;}
+            if(!SellerAdminClient.validEmail(mail)){email.setError("Use a valid demo email ending @sgdelivery.example");return;}
+            d.dismiss();sellerRequest(client->client.create(label,mail),this::showSellerCredential);
+        }));d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void resumeSeller(){sellerRequest(SellerAdminClient::finishPending,this::showSellerCredential);}
+    private void showSellerCredential(JSONObject v)throws Exception{
+        frame("Seller account created");status.setText("Private workspace ready");
+        LinearLayout c=card();add(c,text(v.getString("name"),21,white,true),0);
+        String email=v.getString("email"),pass=v.getString("password");
+        add(c,text("Email",13,muted,true),10);add(c,text(email,16,white,false),3);
+        add(c,text("Initial password",13,muted,true),10);TextView p=text(pass,18,gold,true);p.setTypeface(Typeface.MONOSPACE);add(c,p,3);
+        add(c,text("Share privately only with the intended seller. This password is not stored in the cloud registry. Save it now before pressing Done.",14,muted,false),10);
+        button(c,"Copy login details",true,()->copy("Private seller login","Email: "+email+"\nPassword: "+pass,true));
+        button(c,"Done – I saved it",false,()->sellerRequest(client->{client.clearPending();return new JSONObject().put("rows",client.sellers());},r->showSellers(r.getJSONArray("rows"),false)));
+        add(body,c,14);
+    }
+    private void confirmSellerAccess(String uid,String rev,String name,boolean enable){
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(enable?"Restore seller access?":"Revoke seller access?")
+            .setMessage(enable?"Restore "+name+"'s cloud access. Existing data is retained.":"Stop "+name+"'s cloud access and their runners' automatic sync. Local orders, proofs, and history are not deleted.")
+            .setNegativeButton("Cancel",null).setPositiveButton(enable?"Restore":"Revoke",(x,y)->sellerRequest(client->{client.setActive(uid,rev,enable);return new JSONObject().put("rows",client.sellers()).put("pending",client.pending());},r->showSellers(r.getJSONArray("rows"),r.getBoolean("pending")))).create();
+        activeDialog=d;d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void confirmSellerReset(String mail,String name){
+        if(SellerAdminClient.TESTING){
+            new AlertDialog.Builder(this).setTitle("Reset password • TESTING").setMessage("In OFFICIAL, a password-reset link is sent to the seller's own verified email on confirmation. No email is sent to this demo address. It does not change their stored orders.")
+                .setPositiveButton("OK",null).show();return;
+        }
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Send password reset?")
+            .setMessage("Send a password reset link to "+mail+" for "+name+"?")
+            .setNegativeButton("Cancel",null).setPositiveButton("Send reset email",(x,y)->sellerRequest(client->{client.resetPassword(mail);return new JSONObject();},r->status.setText("Password reset email requested."))).create();
+        activeDialog=d;d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
     private void issueDialog(){
         EditText name=new EditText(this);name.setHint("Runner name");name.setSingleLine();name.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
