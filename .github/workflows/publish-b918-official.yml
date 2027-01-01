@@ -1,0 +1,52 @@
+name: Publish SG Delivery B918 Official
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-b918-official.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sg-delivery-b918-official
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "build-tools;36.0.0"
+      - name: Publish only exact signed candidate that passed the upgrade probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export GH_REPO=izzyanfenester-collab/SG-Delivery-Planner
+          tag=v1.5.07-b918
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.5.01-b912
+          run=$(gh api "repos/$GH_REPO/actions/workflows/verify-b918-official-candidate.yml/runs?head_sha=$GITHUB_SHA&status=success&event=push" --jq '.workflow_runs[]|select(.head_branch=="feature/build-918-official-candidate" and .conclusion=="success")|.id' | head -1)
+          test -n "$run"
+          gh run download "$run" --name B918-OFFICIAL-CANDIDATE-VERIFIED --dir "$RUNNER_TEMP/candidate"
+          candidate=$(find "$RUNNER_TEMP/candidate" -name SG-Delivery-B918-Official.apk -type f)
+          test -f "$candidate"
+          cd "$(dirname "$candidate")"
+          test "$(cat commit.txt)" = "$GITHUB_SHA"
+          sha256sum -c SG-Delivery-B918-Official.apk.sha256
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs SG-Delivery-B918-Official.apk | grep -F 'Signer #1 certificate SHA-256 digest: b70d1c964fb4e59c6bc44aee694e25dd893fa77eb877a4b29646cf33786e3e99'
+          "$bt/zipalign" -c -P 16 4 SG-Delivery-B918-Official.apk
+          "$bt/aapt" dump badging SG-Delivery-B918-Official.apk | grep -F "package: name='com.izzyan.sgdeliveryplanner' versionCode='129' versionName='1.5.07-b918'"
+          for f in official-before.log official-after.log; do
+            log=$(find "$RUNNER_TEMP/candidate" -name "$f" -type f)
+            test -f "$log"
+            grep -F 'OK (1 test)' "$log"
+          done
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$tag" SG-Delivery-B918-Official.apk SG-Delivery-B918-Official.apk.sha256 --repo "$GH_REPO" --target "$GITHUB_SHA" --latest --title 'SG Delivery Build 918 Official' --notes 'Import the seller optimized route with exact AWB/stop order, export delivery result/proof ZIP back to seller, and include AWB in individual reports and real offline areas in route report. Original Optimize Route, navigation, history and device registration retained. Back up History and Payment before updating; no uninstall. Signed B912-to-B918 upgrade tested on Android emulator.'
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" '(.tag_name == $tag) and (.target_commitish == $sha) and (.draft == false) and (.prerelease == false) and any(.assets[]; .name == "SG-Delivery-B918-Official.apk" and .state == "uploaded" and .size > 1000000) and any(.assets[]; .name == "SG-Delivery-B918-Official.apk.sha256" and .state == "uploaded")'
