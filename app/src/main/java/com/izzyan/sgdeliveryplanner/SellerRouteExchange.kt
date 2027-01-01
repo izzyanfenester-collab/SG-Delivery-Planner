@@ -1,6 +1,8 @@
 package com.izzyan.sgdeliveryplanner
 
 import com.google.gson.Gson
+import android.content.Context
+import kotlinx.coroutines.CancellationException
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.LocalDate
@@ -67,13 +69,34 @@ internal fun readSellerRoute(bytes:ByteArray):SellerImport{
  decodeSellerGeometry(r.geometry)
  return SellerImport(r,env.sha256)
 }
+/** Seller provenance is not an area. Use the same offline road name as normal route optimization. */
+internal const val SELLER_AREA_UNAVAILABLE = "Area unavailable"
+internal fun missingSellerArea(area: String) = area.isBlank() || area.equals("Seller route", true) ||
+    area.equals(SELLER_AREA_UNAVAILABLE, true)
+internal suspend fun sellerAreaIndex(context: Context, codes: Collection<String>): Map<String,String> {
+    if (codes.isEmpty()) return emptyMap()
+    return try {
+        OfflinePostalIndex(context).findMany(codes).mapValues { it.value.area.trim() }
+            .filterValues { !missingSellerArea(it) }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { emptyMap() } // Metadata failure must not prevent delivery.
+}
+internal fun enrichSellerAreas(plan: Plan, areas: Map<String,String>): Plan {
+    if (plan.sellerBatchId == null) return plan
+    return plan.copy(stops = plan.stops.map { stop ->
+        if (!missingSellerArea(stop.place.area)) stop
+        else stop.copy(place = stop.place.copy(area =
+            areas[stop.place.postal]?.takeUnless(::missingSellerArea) ?: SELLER_AREA_UNAVAILABLE))
+    })
+}
+
 /** Never call Optimizer, OneMap or an online table: order, exact positions and road geometry are supplied by seller. ETA is only an estimate. */
-internal fun createSellerPlan(imported:SellerImport,selectedStart:LocalDateTime,service:Int,mode:String,rate:String):Plan{
+internal fun createSellerPlan(imported:SellerImport,selectedStart:LocalDateTime,service:Int,mode:String,rate:String,areas:Map<String,String> = emptyMap()):Plan{
  val r=imported.route
  val start=LocalDate.parse(r.date).atTime(selectedStart.toLocalTime())
  val location=if(r.start=="Tuas")tuasStartLocation else woodlandsStartLocation
  val end=when(r.end){"Tuas"->tuasEndLocation;"Woodlands"->woodlandsEndLocation;else->null}
- val places=r.parcels.map{p->Place(p.postal,p.coord[0],p.coord[1],p.address.substringBefore(" ").take(80),"Seller route",p.address)}
+ val places=r.parcels.map{p->Place(p.postal,p.coord[0],p.coord[1],p.address.substringBefore(" ").take(80),areas[p.postal]?.takeUnless(::missingSellerArea) ?: SELLER_AREA_UNAVAILABLE,p.address)}
  fun leg(km:Double):Leg {val sec=km/35*3600;return Leg(km,sec,trafficBuffer(km,sec,mode))}
  val legs=r.parcels.map{leg(it.legKm)}+leg(if(end==null)0.0 else (r.km-r.parcels.sumOf{it.legKm}).coerceAtLeast(0.0))
  val planned=schedule(places,legs,start,service,mode,decodeSellerGeometry(r.geometry),location,end,end==null)

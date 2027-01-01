@@ -39,6 +39,37 @@ class SchedulePhotoTest {
             LocalDateTime.of(2026, 10, 14, 23, 55), 8, "Normal", emptyList())
     }
 
+    @Test fun sellerAreaUsesSameOfflinePostalIndexAndKeepsExactStopOrder() {
+        val raw = requireNotNull(javaClass.getResourceAsStream("/b916-demo-seller-route.json")).use { it.readBytes() }
+        val imported = readSellerRoute(raw)
+        val areas = kotlinx.coroutines.runBlocking {
+            sellerAreaIndex(context,imported.route.parcels.map { it.postal } + "000000" + "730205" + "760146" + "530961")
+        }
+        assertEquals("MARSILING DRIVE",areas["730205"])
+        assertEquals("YISHUN STREET 11",areas["760146"])
+        assertEquals("HOUGANG AVENUE 9",areas["530961"])
+        assertFalse(areas.containsKey("000000"))
+        val plan=createSellerPlan(imported,LocalDateTime.parse("2027-01-01T09:00:00"),8,"Normal","3.60",areas)
+        assertEquals(imported.route.parcels.map { it.awb },plan.stops.map { it.order!!.sellerAwb })
+        assertEquals(imported.route.parcels.map { it.postal },plan.stops.map { it.place.postal })
+        assertEquals(imported.route.parcels.map { it.coord[0] },plan.stops.map { it.place.lat })
+        // B916 / B917 history may contain literal "Seller route": repair presentation without reordering or mutating the plan.
+        val legacy=plan.copy(stops=plan.stops.map { it.copy(place=it.place.copy(area="Seller route")) })
+        val legacyJson=PlanJson.encode(legacy)
+        val rows=schedulePhotoRows(legacy,areas)
+        assertEquals(plan.stops.map { it.place.area },rows.map { it.area })
+        assertEquals(legacy.stops.map { it.place.postal },rows.map { it.postalCode })
+        assertEquals(legacy.stops.map { it.order!!.customerName },rows.map { it.customerName })
+        val duplicate=rows.groupBy { it.postalCode }.values.first { it.size > 1 }; assertEquals(1,duplicate.map { it.area }.distinct().size)
+        assertEquals(SELLER_AREA_UNAVAILABLE,schedulePhotoRows(legacy).first().area)
+        val image=generateSchedulePhoto(context,legacy)
+        val correct=generateSchedulePhoto(context,plan)
+        assertArrayEquals(correct.readBytes(),image.readBytes())
+        assertEquals(legacyJson,PlanJson.encode(legacy))
+        val file=java.io.File("build/reports/b918-seller-area.jpg")
+        file.parentFile.mkdirs();image.copyTo(file,overwrite=true)
+    }
+
     @Test fun photoContainsOnlyDeliveryRowsAndAllFiftyStopsInOriginalOrder() {
         val plan = route(50)
         val rows = schedulePhotoRows(plan)

@@ -423,9 +423,13 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val selected=if(existing!=null){
                     val p=repo.decode(existing)
                     require(p.sellerRouteSha==x.digest){"This batch already exists with a different seller route. Existing progress is protected."}
-                    p
+                    val areas=sellerAreaIndex(getApplication(),p.stops.filter{missingSellerArea(it.place.area)}.map{it.place.postal})
+                    val enriched=enrichSellerAreas(p,areas)
+                    if(enriched!=p)repo.save(enriched)
+                    enriched
                 }else{
-                    val p=createSellerPlan(x,scheduledStart(),service,traffic,latestExchangeRate)
+                    val areas=sellerAreaIndex(getApplication(),x.route.parcels.map{it.postal})
+                    val p=createSellerPlan(x,scheduledStart(),service,traffic,latestExchangeRate,areas)
                     repo.save(p);p
                 }
                 sellerPreview=null
