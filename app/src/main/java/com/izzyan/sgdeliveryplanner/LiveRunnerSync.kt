@@ -78,6 +78,9 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
  companion object{private val mutex=Mutex(); @Volatile private var cachedAuth:LiveAuth?=null}
  private val storage=RunnerLiveStorage(context)
  suspend fun paired():Boolean=withContext(Dispatchers.IO){runCatching{storage.load().seller.isNotBlank()}.getOrDefault(false)}
+ suspend fun receivedUnstarted():List<String> = withContext(Dispatchers.IO){mutex.withLock{
+  val state=storage.load();state.routes.keys.mapNotNull{id->repo.dao.route(id)?.let(repo::decode)?.takeIf{savedDeliveryStatus(it)==SavedDeliveryStatus.NOT_STARTED}}.sortedBy{it.start}.map{it.id}
+ }}
  suspend fun stateNotice():String=withContext(Dispatchers.IO){runCatching{storage.load().notice}.getOrDefault("Live Sync storage unavailable; manual import still works")}
  private fun client(state:RunnerLiveState):LiveFirestore{
   return LiveFirestore(requireNotNull(state.config),state.uid.takeIf{it.isNotBlank()}?.let{uid->cachedAuth?.takeIf{it.uid==uid&&it.refresh==state.refresh}?:LiveAuth(uid,state.refresh)},{a->
@@ -96,7 +99,7 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
  }}
  suspend fun sync():List<String> = withContext(Dispatchers.IO){mutex.withLock{
   val s=storage.load();if(s.seller.isBlank())return@withLock emptyList()
-  val c=client(s);val newIds=mutableListOf<String>()
+  val c=client(s);val newIds=mutableListOf<String>();var proofPending=false
   try{
    // Only immutable published headers. Receive and persist before acknowledging cursor.
    for(p in c.list(s.seller,s.cursor)){
@@ -154,14 +157,14 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
       include(order.proofFileId,order.proofUploadedAt,"Delivery");include(order.paymentProofFileId,order.paymentProofUploadedAt,"Payment")
       if(proofs.isNotEmpty())sendIfNew("$id/${i+1}/proof","result",payload(row.copy(proofs=proofs),images))
       s.sent[proofSlot]=proofVersion;storage.save(s)
-     }catch(e:LiveHttpException){throw e}catch(e:Exception){s.notice="Status sent; proof waiting or use manual Share Results"}
+     }catch(e:LiveHttpException){throw e}catch(e:Exception){proofPending=true}
     }
     liveSummary(plan)?.let{x->
      val raw=sellerGson.toJson(x).toByteArray();val slot="$id/summary";val h=sellerSHA(raw)
      if(s.sent[slot]!=h){c.send(s.seller,"summary",batch,raw);s.sent[slot]=h;storage.save(s)}
     }
    }
-   s.last=java.time.Instant.now().toString();s.notice="Connected · last sync "+s.last;storage.save(s);newIds
+   s.last=java.time.Instant.now().toString();s.notice=if(proofPending)"Connected · proof waiting or use manual Share Results" else "Connected · last sync "+s.last;storage.save(s);newIds
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
    s.notice="Waiting to sync · "+(e.message?:"Retry when online");storage.save(s);throw e
   }

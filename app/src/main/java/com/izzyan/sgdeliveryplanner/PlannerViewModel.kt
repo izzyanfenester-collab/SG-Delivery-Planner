@@ -21,6 +21,11 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         private set
     internal var liveBusy by mutableStateOf(false)
         private set
+    private var livePollJob:kotlinx.coroutines.Job?=null
+    private fun startLivePolling(){
+        if(livePollJob?.isActive==true)return
+        livePollJob=viewModelScope.launch{while(livePaired){syncLive();kotlinx.coroutines.delay(25000)}}
+    }
     internal fun pairLive(code:String){
         if(liveBusy)return
         liveBusy=true
@@ -29,7 +34,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             catch(e:CancellationException){throw e}
             catch(e:Exception){liveStatus="Pairing failed: "+(e.message?:"Try again")}
             finally{liveBusy=false}
-            if(livePaired)syncLive()
+            if(livePaired)startLivePolling()
         }
     }
     internal fun syncLive(){
@@ -38,16 +43,16 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         viewModelScope.launch{
             try{
                 val ids=liveService.sync()
-                if(ids.isNotEmpty()){
-                    notice="New seller route received · exact AWB sequence"
-                    // Do not displace a different in-progress delivery.
-                    if(activeRoute==null&&!busy&&screen=="Home"){
-                        val rec=repo.dao.route(ids.first())
-                        val saved=rec?.let(repo::decode)
-                        if(saved!=null&&activeDeliveryPlan(saved)!=null){
-                            check(prefs.edit().putString("active",saved.id).commit())
-                            route=saved;screen="Route"
-                        }
+                if(ids.isNotEmpty())notice="New seller route received · exact AWB sequence"
+                // A background worker may have persisted this route before the app opens.
+                // Never displace another active delivery or interrupt a report.
+                if(activeRoute==null&&!busy&&screen=="Home"){
+                    val selected=ids.firstOrNull()?:liveService.receivedUnstarted().firstOrNull()
+                    val saved=selected?.let{repo.dao.route(it)}?.let(repo::decode)
+                    if(saved!=null&&activeDeliveryPlan(saved)!=null){
+                        check(prefs.edit().putString("active",saved.id).commit())
+                        route=saved;screen="Route"
+                        notice="Seller route ready · exact AWB sequence"
                     }
                 }
             }catch(e:CancellationException){throw e}
@@ -294,8 +299,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     init {
         viewModelScope.launch {
             livePaired=liveService.paired();liveStatus=liveService.stateNotice()
-            if(livePaired)runCatching{scheduleRunnerLive(getApplication())}
-            while(true){if(livePaired)syncLive();kotlinx.coroutines.delay(25000)}
+            if(livePaired){runCatching{scheduleRunnerLive(getApplication())};startLivePolling()}
         }
         viewModelScope.launch {
             val active = prefs.getString("active", null)

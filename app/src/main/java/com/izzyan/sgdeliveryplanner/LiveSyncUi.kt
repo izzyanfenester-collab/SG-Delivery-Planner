@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
  var open by remember{mutableStateOf(false)}
  var code by remember{mutableStateOf("")}
  OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
-  Text(if(vm.livePaired) "Live Sync · connected" else "Live Sync · pair with seller")
+  Text(if(vm.livePaired) "Live Sync · paired" else "Live Sync · pair with seller")
  }
  if(open)AlertDialog(onDismissRequest={open=false},title={Text("Live Sync · TESTING")},text={
   Column(verticalArrangement=Arrangement.spacedBy(10.dp)){

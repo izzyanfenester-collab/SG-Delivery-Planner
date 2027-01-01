@@ -150,6 +150,7 @@ jobs:
           "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
           "$bt/aapt" dump badging "$apk" > dist/badging.txt
           grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b919' versionCode='130' versionName='1.5.08-b919-testing'" dist/badging.txt
+          grep -F "application-label:'SG Delivery B919 TESTING'" dist/badging.txt
           python3 - <<'PYTEST'
           import os,zipfile,xml.etree.ElementTree as ET
           from pathlib import Path
