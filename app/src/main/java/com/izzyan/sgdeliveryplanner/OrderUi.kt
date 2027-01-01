@@ -389,6 +389,8 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
     var choosing by remember(stop.orderId) { mutableStateOf(false) }
     var selected by remember(stop.orderId) { mutableStateOf(WhatsAppChoice.PERSONAL) }
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        order.sellerAwb?.let{Text("AWB : $it",color=PremiumGold)}
+        if(order.paymentStatus=="PAYLATER")Text("PAYLATER · seller collection pending",color=PremiumGold)
         Text("Customer : ${order.customerName ?: "—"}")
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Phone : ${displayCustomerPhone(order.phoneNumber)}",Modifier.weight(1f))

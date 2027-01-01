@@ -1,0 +1,179 @@
+name: Build SG Delivery B916 Seller Route Exchange TESTING
+on:
+  push:
+    branches: [feature/build-916-seller-route-exchange-testing]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/build-916-seller-route-exchange-testing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify B912 official baseline and signed asset source
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor d895c0634e63cdeeb3a2c36e831630cacec6a9a6 HEAD
+          curl -fsSL --retry 3 'https://github.com/izzyanfenester-collab/SG-Delivery-Planner/releases/download/v1.5.01-b912/SG-Delivery-B912-Official.apk' -o "$RUNNER_TEMP/B908.apk"
+          echo "815772681234d44ca4db7d9ff36c1c11abbed2f217e3df56502d8dcdb1c2e693  $RUNNER_TEMP/B908.apk" | sha256sum -c -
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Fetch pinned archived voice fixtures for regression tests only
+        uses: actions/download-artifact@v4
+        with:
+          name: B907-GPS-Road-Names-Testing-APK
+          run-id: 50585873347
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline907
+      - name: Check pinned commit and APK before restoring unchanged assets
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/baseline907/commit.txt")" = "9889be68e0d845d3b888831c2839f204ece5ab13"
+          cp "$RUNNER_TEMP/baseline907/SG-Delivery-B907-Testing.apk" "$RUNNER_TEMP/B907.apk"
+          echo "2817729b26dbacd3f54bb5a40d11fd2ec4f6a749a7e07269646fa759ac61b721  $RUNNER_TEMP/B907.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, shutil, sqlite3
+          from pathlib import Path
+          root = Path('app/src/main/assets')
+          if root.exists():
+              shutil.rmtree(root)
+          for apk in ('B908.apk','B907.apk'):
+              with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/apk) as z:
+                  assert z.testzip() is None
+                  names = [n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')]
+                  for n in names:
+                      if (apk=='B907.apk') != n.startswith('assets/voicepacks/'):
+                          continue
+                      assert '..' not in Path(n).parts
+                      p=Path('app/src/main')/n
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(z.read(n))
+          db = root / 'sg_postal_seed.db'
+          assert db.is_file(), 'B908 postal seed missing'
+          with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+              assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+              assert conn.execute('SELECT COUNT(*) FROM postals').fetchone()[0] >= 100000
+          print('B908 assets and regression fixtures verified.')
+          PY
+      - name: Prepare pinned Robolectric SDK with Maven Central checksums
+        run: |
+          set -euo pipefail
+          # Both API 28 and API 35 are required by the unchanged full test suite.
+          for v in 9-robolectric-4913185-2-i7 15-robolectric-13954326-i7; do
+            a=android-all-instrumented
+            rel="org/robolectric/$a/$v"
+            mkdir -p "$HOME/.m2/repository/$rel"
+            cd "$HOME/.m2/repository/$rel"
+            for ext in pom jar; do
+              f="$a-$v.$ext"
+              # Use the canonical Maven Central endpoints and Google's Maven Central mirror.
+              # A network/HTTP error can try the next endpoint; a checksum mismatch is fatal.
+              fetched=false
+              for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+                rm -f "$f.tmp" "$f.sha512"
+                echo "Fetching $f and SHA-512 from $base"
+                if curl -fL --retry 1 --retry-all-errors --retry-max-time 70 --connect-timeout 15 --max-time 30 "$base/$rel/$f.sha512" -o "$f.sha512" &&
+                   curl -fL --retry 1 --retry-all-errors --retry-max-time 300 --connect-timeout 15 --max-time 180 "$base/$rel/$f" -o "$f.tmp"; then
+                  hash="$(awk 'NR==1 {print $1}' "$f.sha512")"
+                  [[ "$hash" =~ ^[[:xdigit:]]{128}$ ]]
+                  printf '%s  %s\n' "$hash" "$f.tmp" | sha512sum -c -
+                  mv "$f.tmp" "$f"
+                  fetched=true
+                  break
+                fi
+                echo "Endpoint unavailable for $f; trying alternate Maven Central endpoint."
+              done
+              if [[ "$fetched" != true ]]; then
+                echo "::error::Pinned Robolectric dependency or SHA-512 unavailable from all configured endpoints: $f"
+                exit 1
+              fi
+            done
+            unzip -tq "$a-$v.jar"
+          done
+      - name: Run full tests lint and build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # CI-only repository routing through Google's Maven Central mirror.
+          # Preserve pinned dependencies, repository order and verification.
+          cat > "$RUNNER_TEMP/b907-central-mirror.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def redirectCentral = { repositories ->
+                  repositories.withType(MavenArtifactRepository).each { repository ->
+                      if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org'] &&
+                          repository.url.path in ['/maven2', '/maven2/']) {
+                          repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+                          println("B907 CI: Maven Central repository " + repository.name + " uses Google-hosted mirror")
+                      }
+                  }
+              }
+              redirectCentral(settings.pluginManagement.repositories)
+              redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { p ->
+                  p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                      systemProperty('robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2')
+                  }
+              }
+          }
+          GRADLE
+          # Full unit tests, lint and debug compilation remain mandatory.
+          if ! ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest; then
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" testDebugUnitTest --rerun-tasks
+          fi
+          # Keep historical recordings available only during baseline regression tests.
+          # Strip them before packaging; B908 runtime uses the text-only Kotlin catalogue.
+          rm -rf app/src/main/assets/voicepacks
+          ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" lintDebug assembleDebug
+      - name: Verify APK and regression results
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b916' versionCode='126' versionName='1.5.05-b916-testing'" dist/badging.txt
+          python3 - <<'PYTEST'
+          import os,zipfile,xml.etree.ElementTree as ET
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'B908.apk') as base, zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk') as new:
+              def assets(z): return {n for n in z.namelist() if n.startswith('assets/') and not n.endswith('/') and not n.startswith('assets/dexopt/')}
+              assert new.testzip() is None
+              assert assets(base)==assets(new)
+              assert all(base.read(n)==new.read(n) for n in assets(new))
+          results = [ET.parse(p).getroot() for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          assert results
+          totals={k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")}
+          suite=next(s for s in results if s.attrib["name"].endswith("SellerRouteExchangeTest"))
+          assert int(suite.attrib["tests"]) >= 3 and not any(totals[k] for k in ("failures","errors","skipped"))
+          print("Unit test totals",totals)
+          Path("dist/test-results.txt").write_text(str(totals))
+          PYTEST
+          cp "$apk" dist/SG-Delivery-B916-TESTING.apk
+          git rev-parse HEAD > dist/commit.txt
+          (cd dist && sha256sum SG-Delivery-B916-TESTING.apk > SG-Delivery-B916-TESTING.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SG-Delivery-B916-Seller-Route-TESTING
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: B916-verification-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
