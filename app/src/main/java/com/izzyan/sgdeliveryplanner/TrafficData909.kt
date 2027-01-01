@@ -221,14 +221,13 @@ internal class LiveTraffic909(context:Context) {
     val blocked get()=enabled && !outside && impact?.blocked==true
     var device by mutableStateOf("")
     val registration=Registration911(prefs,client).apply{if(testing){state="testing";message="Production registration and live traffic disabled in B922 TESTING only."}}
-    val visible get()=registration.state !in listOf("required","revoked") && enabled && !outside && fixAvailable
+    val visible get()=!testing && registration.state !in listOf("required","revoked") && enabled && !outside && fixAvailable
     val ready get()=visible && connected && covered && speeds.valid(now) && incidents.valid(now)
     val displayNetwork get()=if(visible && fresh909(speeds.time,now,900000)) speeds.data else null
     val sites get()=if(!visible)emptyList() else
         (if(fresh909(incidents.time,now,900000))incidents.data.orEmpty() else emptyList())+
         (if(showCameras && fresh909(cameras.time,now,900000))cameras.data.orEmpty() else emptyList())
     fun setLive(on:Boolean){
-        if(testing)return
         enabled=on
         prefs.edit().putBoolean("enabled",on).apply()
         if(!on){selected=null;showCameras=false;impact=null;warning=null;covered=false}
@@ -238,7 +237,7 @@ internal class LiveTraffic909(context:Context) {
         launch{
             device=deviceId()
             while(isActive){
-                if(device.isNotBlank() && connected && enabled && active())registration.check(device)
+                if(!testing && device.isNotBlank() && connected && enabled && active())registration.check(device)
                 delay(1000)
             }
         }
