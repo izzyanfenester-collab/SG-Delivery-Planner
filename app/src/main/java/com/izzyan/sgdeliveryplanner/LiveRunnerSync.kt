@@ -99,12 +99,13 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
  }}
  suspend fun stateNotice():String=withContext(Dispatchers.IO){runCatching{storage.load().notice}.getOrDefault("Live Sync storage unavailable; manual import still works")}
  private fun client(state:RunnerLiveState):LiveFirestore{
-  return LiveFirestore(requireNotNull(state.config),state.uid.takeIf{it.isNotBlank()}?.let{uid->cachedAuth?.takeIf{it.uid==uid&&it.refresh==state.refresh}?:LiveAuth(uid,state.refresh)},{a->
+  val config=requireNotNull(state.config);requireRunnerPaymentProject(context.packageName,config.project)
+  return LiveFirestore(config,state.uid.takeIf{it.isNotBlank()}?.let{uid->cachedAuth?.takeIf{it.uid==uid&&it.refresh==state.refresh}?:LiveAuth(uid,state.refresh)},{a->
    state.uid=a.uid;state.refresh=a.refresh;storage.save(state);cachedAuth=a
   })
  }
  suspend fun pair(code:String)=withContext(Dispatchers.IO){mutex.withLock{
-  val pair=parseLivePair(code.trim());val s=storage.load()
+  val pair=parseLivePair(code.trim());requireRunnerPaymentProject(context.packageName,pair.config.project);val s=storage.load()
   require(s.seller.isBlank()){"Already paired. Existing routes protected."}
   // Retain identity after successful anonymous sign-in even if invite claim response is interrupted.
   if(s.config!=null)require(s.config==pair.config){"Existing pending pairing uses another Firebase project"}

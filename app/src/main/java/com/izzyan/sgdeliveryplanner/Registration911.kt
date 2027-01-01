@@ -19,7 +19,7 @@ internal class Registration911(private val prefs:SharedPreferences,private val c
     private var due=0L
     private var id=""
     suspend fun check(device:String,code:String?=null){
-        if(busy || device.isBlank())return
+        if(busy || device.isBlank() || state=="testing")return
         if(id!=device){
             id=device
             due=0L
@@ -64,6 +64,7 @@ internal class Registration911(private val prefs:SharedPreferences,private val c
         "saved"->"Registered (last confirmed)"
         "required"->"Activation required"
         "revoked"->"Revoked"
+        "testing"->"Isolated testing · not registered"
         else->"Checking"
     }
     Text("Device Registration · "+status,color=PremiumGold)
@@ -71,6 +72,7 @@ internal class Registration911(private val prefs:SharedPreferences,private val c
         "active"->"Activated"
         "revoked"->"Disabled"
         "required"->"Pending"
+        "testing"->"Production disabled in test"
         else->"Unconfirmed"
     },color=Color.White)
     Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){

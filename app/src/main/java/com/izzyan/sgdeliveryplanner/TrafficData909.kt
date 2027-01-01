@@ -71,12 +71,13 @@ internal object Identity909 {
     }
 }
 internal data class Snapshot909<T>(val data:T,val time:Long,val etag:String,val count:Int)
-internal class TrafficClient909 {
+internal class TrafficClient909(private val productionAllowed:Boolean=true) {
     private val http=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .readTimeout(210,TimeUnit.SECONDS).callTimeout(260,TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
     private var url=""
     private var until=0L
     @Synchronized private fun server():String {
+        require(productionAllowed){"Production live traffic is disabled in B922 TESTING."}
         val now=System.currentTimeMillis()
         if(now>=until) {
             until=now+60000
@@ -201,10 +202,11 @@ internal class LiveTraffic909(context:Context) {
         }.getOrDefault(false)
     }
     private val prefs=context.getSharedPreferences("traffic909",Context.MODE_PRIVATE)
-    var enabled by mutableStateOf(prefs.getBoolean("enabled",true))
+    private val testing=runnerPaymentTesting(context.packageName)
+    var enabled by mutableStateOf(!testing&&prefs.getBoolean("enabled",true))
         private set
     var showCameras by mutableStateOf(false)
-    val client=TrafficClient909()
+    val client=TrafficClient909(productionAllowed=!testing)
     val speeds=Feed909("speeds",300000L,::parseSpeeds909)
     val incidents=Feed909("incidents",120000L){parseSites909(it,false)}
     val cameras=Feed909("cameras",60000L){parseSites909(it,true)}
@@ -218,7 +220,7 @@ internal class LiveTraffic909(context:Context) {
     var warning by mutableStateOf<String?>(null)
     val blocked get()=enabled && !outside && impact?.blocked==true
     var device by mutableStateOf("")
-    val registration=Registration911(prefs,client)
+    val registration=Registration911(prefs,client).apply{if(testing){state="testing";message="Production registration and live traffic disabled in B922 TESTING only."}}
     val visible get()=registration.state !in listOf("required","revoked") && enabled && !outside && fixAvailable
     val ready get()=visible && connected && covered && speeds.valid(now) && incidents.valid(now)
     val displayNetwork get()=if(visible && fresh909(speeds.time,now,900000)) speeds.data else null
@@ -226,6 +228,7 @@ internal class LiveTraffic909(context:Context) {
         (if(fresh909(incidents.time,now,900000))incidents.data.orEmpty() else emptyList())+
         (if(showCameras && fresh909(cameras.time,now,900000))cameras.data.orEmpty() else emptyList())
     fun setLive(on:Boolean){
+        if(testing)return
         enabled=on
         prefs.edit().putBoolean("enabled",on).apply()
         if(!on){selected=null;showCameras=false;impact=null;warning=null;covered=false}

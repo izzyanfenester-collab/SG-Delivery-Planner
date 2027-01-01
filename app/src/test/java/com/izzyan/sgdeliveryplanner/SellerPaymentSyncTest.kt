@@ -98,4 +98,10 @@ class SellerPaymentSyncTest {
   assertEquals(0L,sellerCollections(corrected).single().cents)
   assertEquals(corrected,applySellerPayment(corrected,"sellerA",confirm))
  }
+ @Test fun testPackageCannotPairWithProductionProject(){
+  val pkg="com.izzyan.sgdeliveryplanner.testing.b922"
+  requireRunnerPaymentProject(pkg,RUNNER_PAYMENT_STAGING_PROJECT)
+  assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
+  requireRunnerPaymentProject("com.izzyan.sgdeliveryplanner","production-project")
+ }
 }
