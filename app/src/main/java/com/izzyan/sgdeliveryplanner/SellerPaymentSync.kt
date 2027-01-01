@@ -87,7 +87,7 @@ internal fun applySellerPayment(plan:Plan,workspace:String,x:SellerPaymentPacket
 }
 /** Merge only the cloud-owned fields into a local snapshot. Never overwrite local progress,
  * photos, geometry or the saved original order. Room serialization protects concurrent writers. */
-internal fun mergeSellerPayments(local:Plan,saved:Plan?):Plan {
+internal fun mergeSellerPayments(local:Plan,saved:Plan?,freeze:Boolean=true):Plan {
  if(saved==null||local.sellerBatchId==null||local.id!=saved.id||local.sellerRouteSha!=saved.sellerRouteSha)return local
  return local.copy(stops=local.stops.map{s->
   val o=s.order?:return@map s
@@ -95,7 +95,7 @@ internal fun mergeSellerPayments(local:Plan,saved:Plan?):Plan {
   val persisted=old.order?:return@map s
   val payment=listOfNotNull(persisted.sellerPayment,o.sellerPayment).maxByOrNull{Instant.parse(it.changedAt)}
   val merged=o.copy(sellerPayment=payment,sellerCollection=persisted.sellerCollection?:o.sellerCollection)
-  val snapshot=merged.sellerCollection?:if(normalizedStatus(s.status)=="DELIVERED")collectionSnapshot(if(normalizedStatus(old.status)=="DELIVERED")persisted else merged)else null
+  val snapshot=merged.sellerCollection?:if(freeze&&normalizedStatus(s.status)=="DELIVERED")collectionSnapshot(if(normalizedStatus(old.status)=="DELIVERED")persisted else merged)else null
   s.copy(order=merged.copy(sellerCollection=snapshot))
  })
 }

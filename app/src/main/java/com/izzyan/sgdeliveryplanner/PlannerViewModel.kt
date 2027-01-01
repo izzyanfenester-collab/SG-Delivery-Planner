@@ -317,12 +317,12 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             history.collect { records ->
                 route?.let { current ->
                     records.firstOrNull{it.id==current.id}?.let { record ->
-                        val merged=mergeSellerPayments(current,repo.decode(record))
+                        val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
                         if(merged!=current)route=merged
                     }
                 }
                 reportPreview?.let{current->records.firstOrNull{it.id==current.id}?.let{record->
-                    val merged=mergeSellerPayments(current,repo.decode(record))
+                    val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
                     if(merged!=current)reportPreview=merged
                 }}
             }

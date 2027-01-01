@@ -1353,7 +1353,7 @@ fun History(vm: PlannerViewModel) {
     // Viewing a saved route NEVER updates vm.route, active ID or status.
     var opened by remember { mutableStateOf<SavedRoute?>(null) }
     opened?.let { record ->
-        runCatching { vm.repo.decode(record) }.getOrNull()?.let { savedPlan ->
+        runCatching { vm.repo.decode(saved.firstOrNull{it.id==record.id}?:record) }.getOrNull()?.let { savedPlan ->
             HistoryViewOnly(savedPlan, onClose = { opened = null }, onSaveSummary = { updated -> vm.saveHistoricalSummary(updated) })
         }
     }
