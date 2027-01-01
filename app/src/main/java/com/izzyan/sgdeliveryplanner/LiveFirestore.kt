@@ -57,11 +57,11 @@ internal class LiveFirestore(
    return data
   }
  }
- private fun setAuth(a:LiveAuth){require(liveId.matches(a.uid)&&a.token.isNotBlank()&&a.refresh.isNotBlank());saveAuth(a);auth=a}
+ private fun persistAuth(a:LiveAuth){require(liveId.matches(a.uid)&&a.token.isNotBlank()&&a.refresh.isNotBlank());saveAuth(a);auth=a}
  fun anonymous(){
   if(auth!=null)return
   val j=JSONObject(req("POST","$authBase/accounts:signUp?key=${cfg.apiKey}",body=JSONObject().put("returnSecureToken",true).toString()))
-  setAuth(LiveAuth(j.getString("localId"),j.getString("refreshToken"),j.getString("idToken"),System.currentTimeMillis()+55*60*1000))
+  persistAuth(LiveAuth(j.getString("localId"),j.getString("refreshToken"),j.getString("idToken"),System.currentTimeMillis()+55*60*1000))
  }
  fun token():String{
   val a=requireNotNull(auth){"Pair Live Sync first"}
@@ -69,7 +69,7 @@ internal class LiveFirestore(
   val j=JSONObject(req("POST","$tokenBase/token?key=${cfg.apiKey}",body="grant_type=refresh_token&refresh_token="+URLEncoder.encode(a.refresh,"UTF-8"),mime="application/x-www-form-urlencoded"))
   require(j.getString("user_id")==a.uid){"Cloud account changed"}
   val fresh=LiveAuth(a.uid,j.getString("refresh_token"),j.getString("id_token"),System.currentTimeMillis()+55*60*1000)
-  setAuth(fresh);return fresh.token
+  persistAuth(fresh);return fresh.token
  }
  private fun fs(method:String,path:String,body:JSONObject?=null)=req(method,"$fsBase/$root$path",token(),body?.toString())
  private fun get(path:String)=JSONObject(fs("GET","/$path"))

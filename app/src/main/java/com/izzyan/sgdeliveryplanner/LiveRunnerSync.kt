@@ -53,7 +53,7 @@ internal class RunnerLiveStorage(private val context:Context){
 }
 internal data class LiveResultUpload(val manifest:SellerResultManifest,val files:Map<String,String>)
 internal data class LiveSummaryUpload(val batchId:String,val routeSha256:String,val at:String,val delivered:Int,val onHold:Int,val pending:Int,val total:Int,
- val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String)
+ val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String,val report:String)
 internal fun liveProofCopy(store:OrderProofStore,id:String):ByteArray{
  val file=store.file(id)?:error("Saved proof is missing")
  if(file.length() in 1..(220*1024))return file.readBytes()
@@ -72,16 +72,16 @@ internal fun liveSummary(plan:Plan):LiveSummaryUpload?{
  val hold=plan.stops.count{normalizedStatus(it.status)=="ON_HOLD"}
  fun total(payment:String)=delivered.filter{it.order?.paymentStatus==payment}.sumOf{it.order?.parcelPrice?.movePointRight(2)?.longValueExact()?:0}
  return LiveSummaryUpload(requireNotNull(plan.sellerBatchId),requireNotNull(plan.sellerRouteSha),time,delivered.size,hold,plan.stops.size-delivered.size-hold,
- plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000))
+ plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan).take(4096))
 }
 internal class RunnerLiveService(private val context:Context,private val repo:Repository){
- companion object{private val mutex=Mutex()}
+ companion object{private val mutex=Mutex(); @Volatile private var cachedAuth:LiveAuth?=null}
  private val storage=RunnerLiveStorage(context)
  suspend fun paired():Boolean=withContext(Dispatchers.IO){runCatching{storage.load().seller.isNotBlank()}.getOrDefault(false)}
  suspend fun stateNotice():String=withContext(Dispatchers.IO){runCatching{storage.load().notice}.getOrDefault("Live Sync storage unavailable; manual import still works")}
  private fun client(state:RunnerLiveState):LiveFirestore{
-  return LiveFirestore(requireNotNull(state.config),state.uid.takeIf{it.isNotBlank()}?.let{LiveAuth(it,state.refresh)},{a->
-   state.uid=a.uid;state.refresh=a.refresh;storage.save(state)
+  return LiveFirestore(requireNotNull(state.config),state.uid.takeIf{it.isNotBlank()}?.let{uid->cachedAuth?.takeIf{it.uid==uid&&it.refresh==state.refresh}?:LiveAuth(uid,state.refresh)},{a->
+   state.uid=a.uid;state.refresh=a.refresh;storage.save(state);cachedAuth=a
   })
  }
  suspend fun pair(code:String)=withContext(Dispatchers.IO){mutex.withLock{
@@ -142,6 +142,9 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
      sendIfNew("$id/${i+1}/status","result",payload(row))
      val proofs=mutableListOf<SellerProofResult>();val images=linkedMapOf<String,String>()
      val store=OrderProofStore(context)
+     val proofVersion=sellerSHA((listOf(status,time,reason,order.proofFileId,order.proofUploadedAt,order.paymentProofFileId,order.paymentProofUploadedAt).joinToString("\u001f")).toByteArray())
+     val proofSlot="$id/${i+1}/proof-version"
+     if(s.sent[proofSlot]==proofVersion)continue
      fun include(photo:String?,at:String?,kind:String){
       if(photo==null)return
       val b=liveProofCopy(store,photo);val h=sellerSHA(b);val t=sellerResultTime(at);require(t.isNotBlank())
@@ -150,6 +153,7 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
      try{
       include(order.proofFileId,order.proofUploadedAt,"Delivery");include(order.paymentProofFileId,order.paymentProofUploadedAt,"Payment")
       if(proofs.isNotEmpty())sendIfNew("$id/${i+1}/proof","result",payload(row.copy(proofs=proofs),images))
+      s.sent[proofSlot]=proofVersion;storage.save(s)
      }catch(e:LiveHttpException){throw e}catch(e:Exception){s.notice="Status sent; proof waiting or use manual Share Results"}
     }
     liveSummary(plan)?.let{x->
