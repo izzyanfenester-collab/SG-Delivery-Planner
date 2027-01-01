@@ -99,9 +99,10 @@ class SellerPaymentSyncTest {
   assertEquals(corrected,applySellerPayment(corrected,"sellerA",confirm))
  }
  @Test fun testPackageCannotPairWithProductionProject(){
-  val pkg="com.izzyan.sgdeliveryplanner.testing.b922"
-  requireRunnerPaymentProject(pkg,RUNNER_PAYMENT_STAGING_PROJECT)
-  assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
+  for(pkg in listOf("com.izzyan.sgdeliveryplanner.testing.b922","com.izzyan.sgdeliveryplanner.testing.b923")){
+   requireRunnerPaymentProject(pkg,RUNNER_PAYMENT_STAGING_PROJECT)
+   assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
+  }
   requireRunnerPaymentProject("com.izzyan.sgdeliveryplanner","production-project")
  }
  private fun goFixturePlan():Plan{

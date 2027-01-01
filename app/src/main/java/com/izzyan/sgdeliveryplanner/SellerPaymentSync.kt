@@ -5,9 +5,9 @@ import java.math.BigDecimal
 import com.google.gson.JsonParser
 
 internal const val RUNNER_PAYMENT_STAGING_PROJECT="sg-delivery-payment-922-test"
-internal fun runnerPaymentTesting(packageName:String)=packageName.endsWith(".testing.b922")
+internal fun runnerPaymentTesting(packageName:String)=packageName.endsWith(".testing.b922") || packageName.endsWith(".testing.b923")
 internal fun requireRunnerPaymentProject(packageName:String,project:String){
- if(runnerPaymentTesting(packageName))require(project==RUNNER_PAYMENT_STAGING_PROJECT){"B922 TESTING pairs only with the isolated payment test workspace."}
+ if(runnerPaymentTesting(packageName))require(project==RUNNER_PAYMENT_STAGING_PROJECT){"TESTING pairs only with the isolated payment test workspace."}
 }
 
 data class SellerPaymentState(val payment:String,val expectedCents:Long,val receivedCents:Long,val confirmed:Boolean,val changedAt:String)
