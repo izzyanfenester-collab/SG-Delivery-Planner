@@ -79,12 +79,21 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 class MainActivity : ComponentActivity() {
+    private var pendingSellerUri by mutableStateOf<Uri?>(null)
+    private fun receiveSellerIntent(intent:Intent?) {
+        if(intent?.action==Intent.ACTION_VIEW && intent.data?.scheme=="content") pendingSellerUri=intent.data
+    }
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        receiveSellerIntent(intent)
+    }
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(englishAppContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null)receiveSellerIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(8, 27, 51))
@@ -96,6 +105,9 @@ class MainActivity : ComponentActivity() {
         runCatching { OfflineMapUpdateScheduler.schedule(applicationContext) }
         setContent {
             val vm: PlannerViewModel = viewModel()
+            LaunchedEffect(pendingSellerUri,vm.busy) {
+                if(!vm.busy) pendingSellerUri?.let { uri -> pendingSellerUri=null; vm.previewSellerFile(uri) }
+            }
             // Dark mode is permanent, regardless of Android's system theme or old saved preferences.
             IzzDeliveryTheme(dark = true) { App(vm) }
         }
@@ -123,6 +135,7 @@ fun App(vm: PlannerViewModel) {
     ProofPickerHost(vm)
     DeliveryReportPreviewHost(vm)
     if (vm.importOrdersDialog) CustomerImportDialog(vm)
+    SellerRoutePreview(vm)
     RoutePostalReviewDialog(vm)
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -470,6 +483,8 @@ fun Home(vm: PlannerViewModel) {
             HomeSmallAction("Optimize route",
                 vm::optimize, Modifier.weight(1f), enabled = !vm.busy, filled = true)
         }
+
+        SellerImportButton(vm)
 
         if (vm.draftOrders.isNotEmpty()) {
             Text("Orders found: " + vm.planningOrders().size +
@@ -876,6 +891,7 @@ fun Delivery(vm: PlannerViewModel, p: Plan) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = SGDimensions.ScreenHorizontal, vertical = SGDimensions.Small),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        ShareSellerResultsButton(vm,p)
         if (p.current !in p.stops.indices) {
             PageTitle("All stops reviewed", "Your delivery summary is ready, including any stops to revisit.")
             val summary = deliverySummary(p)
@@ -893,7 +909,7 @@ fun Delivery(vm: PlannerViewModel, p: Plan) {
             PremiumCard(Modifier.fillMaxWidth(), borderColor = PremiumGold, containerColor = SGColors.Card) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Stop ${p.current + 1} of ${p.stops.size}", Modifier.weight(1f), color = PremiumGold, style = MaterialTheme.typography.titleLarge)
+                        Text("Stop ${if(p.sellerBatchId!=null) "%03d".format(Locale.US,p.current+1) else (p.current+1).toString()} of ${p.stops.size}", Modifier.weight(1f), color = PremiumGold, style = MaterialTheme.typography.titleLarge)
                         stop.order?.takeIf { it.phoneNumber != null }?.let { SendOrderMessageButton(vm, stop) }
                     }
                     Text(stop.place.postal, color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
@@ -1041,7 +1057,7 @@ internal fun StopCard(vm: PlannerViewModel, p: Plan, stop: Stop, index: Int, cur
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(stamp.anchor("header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${index + 1}. ${stop.place.postal}", Modifier.weight(1f).then(stamp.anchor("title")), style = MaterialTheme.typography.titleLarge, onTextLayout = { stamp.text("title", it) })
+                Text("${if(p.sellerBatchId!=null) "%03d".format(Locale.US,index+1) else (index+1).toString()}. ${stop.place.postal}", Modifier.weight(1f).then(stamp.anchor("title")), style = MaterialTheme.typography.titleLarge, onTextLayout = { stamp.text("title", it) })
                 DeliveryStatusOriginalFootprint(stamp, stop.status) { StatusBadge(stop.status) }
             }
             if (current || stop.order?.phoneNumber != null) {
@@ -1134,7 +1150,7 @@ fun Results(vm: PlannerViewModel, p: Plan) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             ScheduleTable(p)
         }
-        Text("Optimized stop order", style = MaterialTheme.typography.titleLarge)
+        Text(if(p.sellerBatchId!=null) "Seller-locked stop order · ${p.sellerBatchId}" else "Optimized stop order", style = MaterialTheme.typography.titleLarge)
         PremiumCard(Modifier.fillMaxWidth()) {
             Text("START — ${p.startLocation.reportLabel}\n${time(p.start)}", Modifier.padding(18.dp), style = MaterialTheme.typography.titleMedium)
         }
@@ -1142,7 +1158,7 @@ fun Results(vm: PlannerViewModel, p: Plan) {
         PremiumCard(Modifier.fillMaxWidth()) {
             Text("END — ${p.endReportLabel}\nPlanned arrival: ${time(p.returned)}", Modifier.padding(18.dp), style = MaterialTheme.typography.titleMedium)
         }
-        PageTitle("Your optimized route", "${p.startLocation.displayName} → deliveries → ${p.endDisplayName}")
+        PageTitle(if(p.sellerBatchId!=null) "Seller optimized route" else "Your optimized route", "${p.startLocation.displayName} → deliveries → ${p.endDisplayName}")
         PremiumCard(Modifier.fillMaxWidth(), borderColor = PremiumGold.copy(alpha = .4f)) {
             Column(Modifier.padding(SGDimensions.Normal), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(p.startLocation.reportLabel, style = MaterialTheme.typography.titleLarge)
@@ -1151,6 +1167,7 @@ fun Results(vm: PlannerViewModel, p: Plan) {
                 DetailRow("Start", time(p.start))
                 DetailRow("Total parcels", p.stops.size.toString())
                 if (p.routingSource == "Offline") DetailRow("Route calculation source", "Offline Singapore roads")
+                if (p.sellerBatchId!=null) DetailRow("Route calculation source","Seller optimized • no reordering")
                 DetailRow("Distance", km(p.totalKm))
                 DetailRow("Estimated finish", p.stops.lastOrNull()?.leave?.let(::time) ?: "—")
                 DetailRow("End arrival", time(p.returned))
@@ -1163,6 +1180,7 @@ fun Results(vm: PlannerViewModel, p: Plan) {
         }
         PrimaryAction("Start or resume deliveries", { vm.screen = if (p.current in p.stops.indices) "Delivery" else "Summary" }, enabled = !vm.busy)
         SecondaryAction("View delivery summary", { vm.screen = "Summary" }, enabled = !vm.busy)
+        ShareSellerResultsButton(vm,p)
         PremiumCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(SGDimensions.Normal), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Planning estimate • ${trafficLabel(p.mode)}", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelLarge)
@@ -1237,6 +1255,7 @@ fun Summary(vm: PlannerViewModel, p: Plan) {
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(SGDimensions.Normal),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        ShareSellerResultsButton(vm,p)
         PageTitle("Delivery Report Summary", if (estimated) "Your route progress and estimated finish time." else "Your delivery progress and summary, saved on this device.")
         PremiumCard(Modifier.fillMaxWidth(), borderColor = PremiumGold.copy(alpha = .5f), containerColor = SGColors.Card) {
             Column(Modifier.padding(SGDimensions.Normal), verticalArrangement = Arrangement.spacedBy(8.dp)) {

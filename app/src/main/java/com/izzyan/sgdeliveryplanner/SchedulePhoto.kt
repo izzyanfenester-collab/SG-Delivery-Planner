@@ -12,6 +12,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -47,8 +48,8 @@ private fun photoTime(value: String): String =
  * on-screen Route schedule, but is deliberately omitted from the shared JPEG.
  * Do not filter on depot postal: a genuine parcel at the same postal is still delivered.
  */
-internal fun schedulePhotoRows(plan: Plan): List<SchedulePhotoRow> =
-    plan.stops.mapIndexed { index, stop ->
+internal fun schedulePhotoRows(plan: Plan, sellerAreas: Map<String,String> = emptyMap()): List<SchedulePhotoRow> =
+    enrichSellerAreas(plan,sellerAreas).stops.mapIndexed { index, stop ->
         val paymentMode = stop.order?.paymentStatus
             ?.trim()?.uppercase(Locale.ENGLISH)
             ?.takeIf { it == "COD" || it == "PAYNOW" } ?: "-"
@@ -86,7 +87,9 @@ internal fun generateSchedulePhoto(context: Context, plan: Plan): File {
     val entries = listOf(SchedulePhotoRow(
         "Stop", "Supplier", "Postal Code", "Customer Name", "Price", "Payment Mode", "Area", "Delivery Start", "Delivery End"
     )) +
-        schedulePhotoRows(plan)
+        schedulePhotoRows(plan, if (plan.sellerBatchId != null) runBlocking {
+            sellerAreaIndex(context, plan.stops.filter { missingSellerArea(it.place.area) }.map { it.place.postal })
+        } else emptyMap())
     val lines = entries.mapIndexed { index, entry ->
         val layouts = entry.cells().mapIndexed { col, cell ->
             photoLayout(cell, photoWidths[col], index == 0, col)

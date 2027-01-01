@@ -263,7 +263,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                             clearCompletedSelection(restored)
                         } else {
                             route = restored
-                            screen = if (restored.stops.any { it.reviewedAt != null }) "Delivery" else "Home"
+                            screen = if (restored.stops.any { it.reviewedAt != null }) "Delivery" else if(restored.sellerBatchId!=null) "Route" else "Home"
                         }
                     }
                 }
@@ -401,6 +401,47 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     }
 
     fun closeReportPreview() { reportPreview = null }
+
+    internal var sellerPreview by mutableStateOf<SellerImport?>(null)
+    fun previewSellerFile(uri: android.net.Uri) {
+        if(busy)return
+        busy=true;message=""
+        viewModelScope.launch {
+            try{sellerPreview=withContext(Dispatchers.IO){readSellerFile(getApplication(),uri)}}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){message="Invalid seller route: "+(e.message?:"Choose a valid route file.")}
+            finally{busy=false}
+        }
+    }
+    internal fun confirmSellerRoute(x:SellerImport) {
+        if(busy)return
+        busy=true;message="";notice=""
+        viewModelScope.launch {
+            try {
+                val id="seller-"+x.route.batchId
+                val existing=repo.dao.route(id)
+                val selected=if(existing!=null){
+                    val p=repo.decode(existing)
+                    require(p.sellerRouteSha==x.digest){"This batch already exists with a different seller route. Existing progress is protected."}
+                    val areas=sellerAreaIndex(getApplication(),p.stops.filter{missingSellerArea(it.place.area)}.map{it.place.postal})
+                    val enriched=enrichSellerAreas(p,areas)
+                    if(enriched!=p)repo.save(enriched)
+                    enriched
+                }else{
+                    val areas=sellerAreaIndex(getApplication(),x.route.parcels.map{it.postal})
+                    val p=createSellerPlan(x,scheduledStart(),service,traffic,latestExchangeRate,areas)
+                    repo.save(p);p
+                }
+                sellerPreview=null
+                if(activeDeliveryPlan(selected)==null){reportPreview=selected;screen="Summary";return@launch}
+                check(prefs.edit().putString("active",selected.id).commit()){"Could not save active route."}
+                route=selected;deliveryReportOrderId=null;reportPreview=null
+                screen="Route";notice="Seller route imported. AWB order locked. No optimization performed."
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Could not import route."}
+            finally{busy=false}
+        }
+    }
 
     fun optimize() {
         if (busy) return

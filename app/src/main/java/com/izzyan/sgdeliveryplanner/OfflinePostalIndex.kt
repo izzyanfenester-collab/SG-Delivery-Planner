@@ -87,6 +87,15 @@ internal class OfflinePostalIndex(context: Context) {
         mutex.withLock { readDatabase { db -> readPostal(db, code) } }
     }
 
+    /** Read each unique postal once from the same atomic offline index snapshot. */
+    suspend fun findMany(codes: Collection<String>): Map<String, Place> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            readDatabase { db ->
+                codes.distinct().mapNotNull { code -> readPostal(db, code)?.let { code to it } }.toMap()
+            }
+        }
+    }
+
     suspend fun version(): Int = withContext(Dispatchers.IO) {
         mutex.withLock { readDatabase { db ->
             db.rawQuery("SELECT version FROM metadata LIMIT 1", null).use { row ->

@@ -18,6 +18,7 @@ import java.util.UUID
 fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String = buildString {
     appendLine("Delivery Report")
     appendLine(stop.place.postal.trim())
+    stop.order?.sellerAwb?.trim()?.takeIf { it.isNotEmpty() }?.let { appendLine("AWB : $it") }
     appendLine("Customer : ${stop.order?.customerName ?: "—"}")
     appendLine("Phone : ${displayCustomerPhone(stop.order?.phoneNumber)}")
     appendLine("Address : ${customerAddress(stop)}")

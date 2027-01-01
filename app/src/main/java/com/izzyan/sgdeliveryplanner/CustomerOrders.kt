@@ -11,7 +11,8 @@ data class CustomerOrder(
     val paymentProofFileId: String? = null, val paymentProofUploadedAt: String? = null,
     val proofFileId: String? = null, val proofUploadedAt: String? = null,
     /** The exact imported WhatsApp order body, including ordered items; bound to orderId. */
-    val originalMessage: String? = null
+    val originalMessage: String? = null,
+    val sellerAwb: String? = null, val sellerSequence: Int? = null
 )
 /** A rejected WhatsApp block, retained for the runner to inspect or correct. */
 data class FailedCustomerOrder(
@@ -204,7 +205,7 @@ fun parseCustomerOrders(raw: String): OrderImport {
     return OrderImport(orders,failed,failedOrders)
 }
 fun orderPrice(order: CustomerOrder?) = order?.parcelPrice?.let { "$${it.setScale(2).toPlainString()}" } ?: "—"
-fun orderPayment(order: CustomerOrder?) = when (order?.paymentStatus) { "COD" -> "COD"; "PAYNOW" -> "PayNow"; else -> "—" }
+fun orderPayment(order: CustomerOrder?) = when (order?.paymentStatus) { "COD" -> "COD"; "PAYNOW" -> "PayNow"; "PAYLATER" -> "PayLater"; else -> "—" }
 fun customerAddress(stop: Stop) = stop.order?.fullAddress?.takeIf { it.isNotBlank() } ?: stop.place.address
 fun displayCustomerPhone(phone: String?) = phone?.takeIf { it.length == 11 && it.startsWith("+65") }?.let { "+65 ${it.substring(3,7)} ${it.substring(7)}" } ?: phone ?: "—"
 
