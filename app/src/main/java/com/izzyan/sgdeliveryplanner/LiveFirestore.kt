@@ -90,6 +90,17 @@ internal class LiveFirestore(
    .put("currentDocument",JSONObject().put("exists",false))
   commit(JSONArray().put(updateInvite).put(newMember));return seller
  }
+ // Deactivate exactly our own seller membership; the seller retains its mailbox and history.
+ private fun membership(seller:String):String{
+  val runner=requireNotNull(auth).uid;require(liveId.matches(seller)&&liveId.matches(runner)&&seller!=runner)
+  return "workspaces/$seller/runners/$runner"
+ }
+ fun membershipActive(seller:String):Boolean=get(membership(seller)).getJSONObject("fields").getJSONObject("active").getBoolean("booleanValue")
+ fun deactivateMembership(seller:String){
+  val path=membership(seller)
+  fs("PATCH","/$path?updateMask.fieldPaths=active&currentDocument.exists=true",JSONObject().put("fields",liveFields("active" to liveBoolean(false))))
+  check(!membershipActive(seller)){"Seller membership is still active"}
+ }
  private fun folder(seller:String,box:String):String{
   val runner=requireNotNull(auth).uid;require(liveId.matches(seller)&&liveId.matches(runner)&&box in setOf("toRunner","toSeller"))
   return "workspaces/$seller/runners/$runner/$box"

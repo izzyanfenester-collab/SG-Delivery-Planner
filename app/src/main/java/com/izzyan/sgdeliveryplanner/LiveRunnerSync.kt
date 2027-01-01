@@ -24,7 +24,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal data class RunnerLiveState(
  var config:LiveProject?=null,var uid:String="",var refresh:String="",var seller:String="",var pendingInvite:String="",
  var cursor:String="",var seen:MutableSet<String> = linkedSetOf(),var routes:MutableMap<String,String> = linkedMapOf(),
- var sent:MutableMap<String,String> = linkedMapOf(),var last:String="",var notice:String="Not paired"
+ var sent:MutableMap<String,String> = linkedMapOf(),var last:String="",var notice:String="Not paired",
+ var owners:MutableMap<String,String> = linkedMapOf(),var unpairPending:Boolean=false
 )
 // Auth refresh token never enters Room route/history backup. Encrypt app-private state using Android Keystore.
 internal class RunnerLiveStorage(private val context:Context){
@@ -50,6 +51,19 @@ internal class RunnerLiveStorage(private val context:Context){
   val j=JSONObject().put("iv",Base64.getEncoder().encodeToString(cipher.iv)).put("data",Base64.getEncoder().encodeToString(raw)).toString().toByteArray()
   val out=file.startWrite();try{out.write(j);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
  }
+}
+// Route keys cannot collide when different sellers happen to use the same batch number.
+internal fun liveScopedRouteId(seller:String,batch:String):String{
+ require(liveId.matches(seller)&&liveId.matches(batch))
+ return "seller-"+sellerSHA("$seller/$batch".toByteArray(Charsets.UTF_8))
+}
+internal fun detachedLiveState(s:RunnerLiveState):RunnerLiveState{
+ val owners=s.owners.toMutableMap()
+ s.routes.keys.forEach{owners[it]=s.seller}
+ return RunnerLiveState(owners=owners,notice="Unpaired · History and Payment preserved")
+}
+internal fun verifyCompletedForUnpair(plans:List<Plan>){
+ require(plans.all{savedDeliveryStatus(it)==SavedDeliveryStatus.COMPLETED}){"Finish all assigned deliveries before unpairing; your current routes are protected."}
 }
 internal data class LiveResultUpload(val manifest:SellerResultManifest,val files:Map<String,String>)
 internal data class LiveSummaryUpload(val batchId:String,val routeSha256:String,val at:String,val delivered:Int,val onHold:Int,val pending:Int,val total:Int,
@@ -97,10 +111,47 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
   s.seller=c.claim(pair.invite);s.pendingInvite="";s.notice="Paired · ready for assigned routes";storage.save(s)
   scheduleRunnerLive(context)
  }}
- suspend fun sync():List<String> = withContext(Dispatchers.IO){mutex.withLock{
-  val s=storage.load();if(s.seller.isBlank())return@withLock emptyList()
+ suspend fun unpair()=withContext(Dispatchers.IO){mutex.withLock{
+  val s=storage.load()
+  require(s.seller.isNotBlank()){"Not paired"}
+  val c=client(s)
+  // A confirmed revoke is sufficient after a prior interrupted disconnect.
+  // If already revoked externally, preserve manual export access; never erase history.
+  val active=c.membershipActive(s.seller)
+  if(active){
+   s.unpairPending=false;storage.save(s)
+   syncLocked(s)
+   require(!s.notice.contains("proof waiting")){"Proof still waiting. Retry sync or use Share Results before switching."}
+  }
+  val plans=s.routes.map{(id,digest)->
+   val p=repo.dao.route(id)?.let(repo::decode)?:error("Assigned route missing; restore History before unpairing.")
+   require(p.sellerRouteSha==digest&& (p.sellerWorkspace==null||p.sellerWorkspace==s.seller)){"Assigned route ownership mismatch"}
+   p
+  }
+  verifyCompletedForUnpair(plans)
+  if(active){
+   require(plans.all{liveSummary(it)!=null}){"Save all batch summaries before unpairing."}
+   // Persist the transition before the server-side change. A crash cannot silently resume syncing a deactivated membership.
+   s.unpairPending=true;s.notice="Disconnect requested · waiting for confirmation";storage.save(s)
+   try{client(s).deactivateMembership(s.seller)}catch(e:LiveHttpException){
+    if(e.code==403&&c.membershipActive(s.seller)){
+     s.unpairPending=false;s.notice="Seller must revoke this runner first; sync data retained";storage.save(s)
+     error("Seller must revoke this runner in Live Auto Sync, then tap Unpair again.")
+    }
+    if(c.membershipActive(s.seller))throw e
+   }
+  }
+  val cleared=detachedLiveState(s)
+  if(!active&&!s.unpairPending)cleared.notice="Unpaired · if seller revoked access, share unsent reports manually from History"
+  storage.save(cleared);cachedAuth=null
+  WorkManager.getInstance(context).cancelUniqueWork("seller-live-periodic")
+  WorkManager.getInstance(context).cancelUniqueWork("seller-live-send")
+ }}
+ suspend fun sync():List<String> = withContext(Dispatchers.IO){mutex.withLock{syncLocked(storage.load())}}
+ private suspend fun syncLocked(s:RunnerLiveState):List<String>{
+  if(s.seller.isBlank()||s.unpairPending)return emptyList()
   val c=client(s);val newIds=mutableListOf<String>();var proofPending=false
-  try{
+  return try{
    // Only immutable published headers. Receive and persist before acknowledging cursor.
    for(p in c.list(s.seller,s.cursor)){
     if(p.published==s.cursor&&p.id in s.seen)continue
@@ -111,30 +162,36 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
     }
     val x=readSellerRoute(c.fetch(s.seller,p))
     require(x.route.batchId==p.batch){"Route batch does not match"}
-    val routeId="seller-"+x.route.batchId
+    val legacyId="seller-"+x.route.batchId
+    val legacy=repo.dao.route(legacyId)?.let(repo::decode)
+    val routeId=if(legacyId in s.routes || s.owners[legacyId]==s.seller ||
+     (legacy!=null && s.owners[legacyId]==null && legacy.sellerWorkspace==null && legacy.sellerRouteSha==x.digest)) legacyId
+     else liveScopedRouteId(s.seller,x.route.batchId)
     val prev=repo.dao.route(routeId)
-    if(prev!=null){require(repo.decode(prev).sellerRouteSha==x.digest){"Existing route checksum conflict. Manual progress protected."}}
+    if(prev!=null){val plan=repo.decode(prev);require(plan.sellerRouteSha==x.digest &&
+     (plan.sellerWorkspace==null||plan.sellerWorkspace==s.seller) &&
+     (s.owners[routeId]==null||s.owners[routeId]==s.seller)){"Existing route checksum or owner conflict. Manual progress protected."}}
     else{
      val areas=sellerAreaIndex(context,x.route.parcels.map{it.postal})
      val prefs=context.getSharedPreferences("settings",0)
      val start=java.time.LocalDate.now().atStartOfDay().plusMinutes(prefs.getInt("start",600).toLong())
-     val plan=createSellerPlan(x,start,prefs.getInt("service",8),prefs.getString("traffic","Normal")?:"Normal",prefs.getString("exchangeRate","3.60")?:"3.60",areas)
+     val plan=createSellerPlan(x,start,prefs.getInt("service",8),prefs.getString("traffic","Normal")?:"Normal",prefs.getString("exchangeRate","3.60")?:"3.60",areas).copy(id=routeId,sellerWorkspace=s.seller)
      // Insert only if absent, so a concurrent manual import never loses status.
      repo.dao.insertRestoredRoutes(listOf(SavedRoute(plan.id,PlanJson.encode(plan),plan.created)))
      val saved=repo.dao.route(routeId)?:error("Could not persist incoming route")
-     require(repo.decode(saved).sellerRouteSha==x.digest){"Conflicting route already saved"}
+     require(repo.decode(saved).sellerRouteSha==x.digest && repo.decode(saved).sellerWorkspace==s.seller){"Conflicting route already saved"}
      newIds.add(routeId)
     }
     // ACK only after the exact route is confirmed in Room. Retry after interrupted ACK.
     c.acknowledgeRoute(s.seller,p)
     if(p.published!=s.cursor){s.cursor=p.published;s.seen.clear()}
-    s.seen.add(p.id);s.routes[routeId]=x.digest;storage.save(s)
+    s.seen.add(p.id);s.routes[routeId]=x.digest;s.owners[routeId]=s.seller;storage.save(s)
    }
    // Durable Room history is the outbox. Compare per-row immutable content hashes after each locally committed update,
    // so after airplane mode, process death, or reboot the same result resumes without duplicate status/proofs.
    for((id,digest) in s.routes.toMap()){
     val plan=repo.dao.route(id)?.let(repo::decode)?:continue
-    if(plan.sellerRouteSha!=digest)continue
+    require(plan.sellerRouteSha==digest && (plan.sellerWorkspace==null||plan.sellerWorkspace==s.seller) && (s.owners[id]==null||s.owners[id]==s.seller)){"Saved route owner mismatch; sync stopped"}
     val batch=requireNotNull(plan.sellerBatchId)
     for((i,stop) in plan.stops.withIndex()){
      val order=stop.order?:continue
@@ -174,7 +231,7 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
    s.notice="Waiting to sync · "+(e.message?:"Retry when online");storage.save(s);throw e
   }
- }}
+ }
 }
 internal fun scheduleRunnerLive(context:Context){
  val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

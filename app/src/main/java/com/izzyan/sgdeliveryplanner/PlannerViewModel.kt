@@ -39,6 +39,18 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             if(livePaired)startLivePolling()
         }
     }
+    internal fun unpairLive(){
+        if(liveBusy||!livePaired)return
+        liveBusy=true
+        viewModelScope.launch{
+            try{
+                liveService.unpair();livePaired=false;livePollJob?.cancel();livePollJob=null
+                liveRetryAt=0L;liveFailureCount=0;liveStatus=liveService.stateNotice()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){liveStatus="Unpair not completed: "+(e.message?:"Retry when online")}
+            finally{liveBusy=false}
+        }
+    }
     internal fun syncLive(){
         if(liveBusy||!livePaired||android.os.SystemClock.elapsedRealtime()<liveRetryAt)return
         liveBusy=true
@@ -472,7 +484,9 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         viewModelScope.launch {
             try {
                 val id="seller-"+x.route.batchId
-                val existing=repo.dao.route(id)
+                val exact=repo.dao.allHistoryForBackup().filter{r->val p=repo.decode(r);p.sellerBatchId==x.route.batchId&&p.sellerRouteSha==x.digest}
+                require(exact.size<=1){"More than one matching seller route. Open the correct batch in History."}
+                val existing=exact.singleOrNull()?:repo.dao.route(id)
                 val selected=if(existing!=null){
                     val p=repo.decode(existing)
                     require(p.sellerRouteSha==x.digest){"This batch already exists with a different seller route. Existing progress is protected."}

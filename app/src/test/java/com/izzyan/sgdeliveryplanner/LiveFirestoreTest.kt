@@ -34,6 +34,30 @@ class LiveFirestoreTest {
    assertFalse(w.getJSONObject("currentDocument").getBoolean("exists"));assertEquals("REQUEST_TIME",w.getJSONArray("updateTransforms").getJSONObject(0).getString("setToServerValue"))
   }
  }
+ @Test fun deactivateOnlyOurMembershipAndVerifyServerAcknowledgement(){
+  MockWebServer().use{server->
+   server.enqueue(MockResponse().setBody("{}"))
+   server.enqueue(MockResponse().setBody(JSONObject().put("fields",liveFields("active" to liveBoolean(false))).toString()))
+   val root=server.url("/v1").toString().removeSuffix("/")
+   val c=LiveFirestore(LiveProject("demo-sg-live-sync","demo"),LiveAuth("runner","refresh","idtoken",Long.MAX_VALUE),{},root,root,root)
+   c.deactivateMembership("seller")
+   val update=server.takeRequest();assertEquals("PATCH",update.method)
+   assertTrue(update.path!!.contains("/workspaces/seller/runners/runner?"))
+   assertTrue(update.path!!.contains("updateMask.fieldPaths=active"))
+   assertTrue(update.path!!.contains("currentDocument.exists=true"))
+   val f=JSONObject(update.body.readUtf8()).getJSONObject("fields")
+   assertEquals(1,f.length());assertFalse(f.getJSONObject("active").getBoolean("booleanValue"))
+   assertTrue(server.takeRequest().path!!.endsWith("/workspaces/seller/runners/runner"))
+  }
+ }
+ @Test fun serverFailureDoesNotCountAsUnpaired(){
+  MockWebServer().use{server->
+   server.enqueue(MockResponse().setResponseCode(403))
+   val root=server.url("/v1").toString().removeSuffix("/")
+   val c=LiveFirestore(LiveProject("demo-sg-live-sync","demo"),LiveAuth("runner","refresh","idtoken",Long.MAX_VALUE),{},root,root,root)
+   assertEquals(403,(runCatching{c.deactivateMembership("seller")}.exceptionOrNull() as LiveHttpException).code)
+  }
+ }
  @Test fun tamperedRouteChunkIsRejected(){
   MockWebServer().use{server->
    val payload="real".toByteArray();val sha=sellerSHA(payload)
