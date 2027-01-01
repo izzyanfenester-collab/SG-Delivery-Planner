@@ -79,12 +79,21 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 class MainActivity : ComponentActivity() {
+    private var pendingSellerUri by mutableStateOf<Uri?>(null)
+    private fun receiveSellerIntent(intent:Intent?) {
+        if(intent?.action==Intent.ACTION_VIEW && intent.data?.scheme=="content") pendingSellerUri=intent.data
+    }
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        receiveSellerIntent(intent)
+    }
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(englishAppContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if(savedInstanceState==null)receiveSellerIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(8, 27, 51))
@@ -96,6 +105,9 @@ class MainActivity : ComponentActivity() {
         runCatching { OfflineMapUpdateScheduler.schedule(applicationContext) }
         setContent {
             val vm: PlannerViewModel = viewModel()
+            LaunchedEffect(pendingSellerUri,vm.busy) {
+                if(!vm.busy) pendingSellerUri?.let { uri -> pendingSellerUri=null; vm.previewSellerFile(uri) }
+            }
             // Dark mode is permanent, regardless of Android's system theme or old saved preferences.
             IzzDeliveryTheme(dark = true) { App(vm) }
         }

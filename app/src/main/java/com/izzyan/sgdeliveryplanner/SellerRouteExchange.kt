@@ -68,8 +68,8 @@ internal fun readSellerRoute(bytes:ByteArray):SellerImport{
  return SellerImport(r,env.sha256)
 }
 /** Never call Optimizer, OneMap or an online table: order, exact positions and road geometry are supplied by seller. ETA is only an estimate. */
-internal fun createSellerPlan(import:SellerImport,selectedStart:LocalDateTime,service:Int,mode:String,rate:String):Plan{
- val r=import.route
+internal fun createSellerPlan(imported:SellerImport,selectedStart:LocalDateTime,service:Int,mode:String,rate:String):Plan{
+ val r=imported.route
  val start=LocalDate.parse(r.date).atTime(selectedStart.toLocalTime())
  val location=if(r.start=="Tuas")tuasStartLocation else woodlandsStartLocation
  val end=when(r.end){"Tuas"->tuasEndLocation;"Woodlands"->woodlandsEndLocation;else->null}
@@ -78,7 +78,7 @@ internal fun createSellerPlan(import:SellerImport,selectedStart:LocalDateTime,se
  val legs=r.parcels.map{leg(it.legKm)}+leg(if(end==null)0.0 else (r.km-r.parcels.sumOf{it.legKm}).coerceAtLeast(0.0))
  val planned=schedule(places,legs,start,service,mode,decodeSellerGeometry(r.geometry),location,end,end==null)
  val stops=planned.stops.mapIndexed{i,s->val p=r.parcels[i];s.copy(orderId=p.id,order=CustomerOrder(orderId=p.id,postalCode=p.postal,customerName=p.customer,phoneNumber=p.phone,fullAddress=p.address,parcelPrice=BigDecimal.valueOf(p.amountCents,2),paymentStatus=p.payment,originalMessage=p.orderText,sellerAwb=p.awb,sellerSequence=p.seq))}
- return planned.copy(id="seller-"+r.batchId,stops=stops,routingSource="Seller",sellerBatchId=r.batchId,sellerRouteSha=import.digest,sellerRunner=r.runner,exchangeRate=rate)
+ return planned.copy(id="seller-"+r.batchId,stops=stops,routingSource="Seller",sellerBatchId=r.batchId,sellerRouteSha=imported.digest,sellerRunner=r.runner,exchangeRate=rate)
 }
 internal data class SellerProofResult(val hash:String,val kind:String,val at:String)
 internal data class SellerResultRow(val seq:Int,val id:String,val awb:String,val status:String,val at:String,val reason:String,val proofs:List<SellerProofResult>)

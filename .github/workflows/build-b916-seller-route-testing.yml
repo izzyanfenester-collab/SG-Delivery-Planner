@@ -3,6 +3,9 @@ on:
   push:
     branches: [feature/build-916-seller-route-exchange-testing]
   workflow_dispatch:
+concurrency:
+  group: sg-delivery-b916-testing
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
