@@ -124,6 +124,7 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
    s.unpairPending=false;storage.save(s)
    syncLocked(s)
    require(!s.notice.contains("proof waiting")){"Proof still waiting. Retry sync or use Share Results before switching."}
+   require(!s.notice.contains("payment waiting")&&!s.notice.contains("payment update waiting")){"A seller payment update is unresolved. Retry sync before switching."}
   }
   val plans=s.routes.map{(id,digest)->
    val p=repo.dao.route(id)?.let(repo::decode)?:error("Assigned route missing; restore History before unpairing.")

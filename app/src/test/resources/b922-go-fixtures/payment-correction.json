@@ -1,0 +1,1 @@
+{"format":"SG-DELIVERY-PAYMENT-1","batchId":"B-270101-DEMO","routeSha256":"4a650813762e75f0e7215a528f7727ef545b2b056bc965af393cd05f8e68302a","rows":[{"seq":1,"id":"DEMO-0","awb":"S270101001","payment":"PAYNOW","expectedCents":1001,"receivedCents":300,"confirmed":false,"changedAt":"2027-01-01T14:35:55.502555751Z"}]}

@@ -392,6 +392,14 @@ internal fun pasteWhatsAppOrders(context: android.content.Context, currentText: 
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
         order.sellerAwb?.let{Text("AWB : $it",color=PremiumGold)}
         sellerPaymentLabel(order)?.let{Text(it,color=if(sellerConfirmedPaid(order))SGColors.Success else PremiumGold,fontWeight=FontWeight.Bold)}
+        sellerOutstandingLabel(order)?.let{Text(it,color=PremiumGold)}
+        if(sellerPaymentChangedAfterDelivery(order))Text("Seller payment changed after delivery. Reconcile recorded collection.",color=SGColors.Warning,fontWeight=FontWeight.Bold)
+        if(order.sellerAwb!=null){
+            val warning=if(!vm.livePaired||vm.liveStatus.contains("Waiting",true)||vm.liveStatus.contains("payment sync unavailable",true)||vm.liveStatus.contains("payment update waiting",true)||vm.liveStatus.contains("payment waiting",true))
+                "Seller payment sync unavailable or waiting. Confirm with seller before collecting."
+                else "Seller payment is as last synced. If offline, confirm with seller before collecting."
+            Text(warning,color=SGColors.Silver,style=MaterialTheme.typography.bodySmall)
+        }
         Text("Customer : ${order.customerName ?: "—"}")
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("Phone : ${displayCustomerPhone(order.phoneNumber)}",Modifier.weight(1f))

@@ -24,6 +24,9 @@ fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String 
     appendLine("Address : ${customerAddress(stop)}")
     appendLine("Parcel Price : ${orderPrice(stop.order)}")
     sellerPaymentLabel(stop.order)?.let{appendLine(it)}
+    sellerOutstandingLabel(stop.order)?.let{appendLine(it)}
+    if(sellerPaymentChangedAfterDelivery(stop.order))appendLine("Payment changed after delivery; reconcile collection.")
+    if(stop.order?.sellerPayment!=null)appendLine("Seller payment as last synced")
     holdDetails(stop)?.let { appendLine("On hold: $it") }
     appendLine("Report generated: $generated (Singapore)")
 }

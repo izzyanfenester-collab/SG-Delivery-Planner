@@ -22,7 +22,7 @@ internal fun readSellerPayment(raw:ByteArray):SellerPaymentPacket {
   val r=e.asJsonObject
   require(r.keySet()==setOf("seq","id","awb","payment","expectedCents","receivedCents","confirmed","changedAt"))
   for(k in listOf("seq","expectedCents","receivedCents")){
-   val v=r.getAsJsonPrimitive(k);require(v.isNumber&&v.asString.matches(Regex("[0-9]+")));v.asLong
+   val v=r.getAsJsonPrimitive(k);require(v.isNumber&&v.asString.matches(Regex("[0-9]+"))&&v.asString.toLongOrNull()!=null)
   }
   require(r.getAsJsonPrimitive("seq").asLong in 1..100)
   require(r.getAsJsonPrimitive("expectedCents").asLong in 0..9_999_999_999L)
@@ -49,11 +49,20 @@ internal fun sellerPaymentLabel(order:CustomerOrder?):String?{
   else->null
  }
 }
-internal fun collectionSnapshot(order:CustomerOrder):SellerCollectionSnapshot{
+internal fun sellerPaymentChangedAfterDelivery(order:CustomerOrder?):Boolean{
+ val saved=order?.sellerCollection?:return false
+ val current=order.sellerPayment?:return false
+ return saved.payment!=current.payment||saved.sellerReceivedCents!=current.receivedCents
+}
+internal fun sellerOutstandingLabel(order:CustomerOrder?):String?{
+ if(order?.sellerAwb==null||sellerConfirmedPaid(order)||effectivePayment(order)=="COD")return null
+ return "Outstanding: S$"+BigDecimal.valueOf(sellerOutstanding(order),2).toPlainString()
+}
+internal fun collectionSnapshot(order:CustomerOrder,legacy:Boolean=false):SellerCollectionSnapshot{
  val payment=effectivePayment(order).orEmpty();val seller=order.sellerPayment
  // Prior versions infer expected collection from payment mode. Preserve this inference for
  // already-delivered parcels rather than retroactively rewriting the runner's recorded collection.
- return SellerCollectionSnapshot(payment,if(seller==null)originalCents(order) else when(payment){
+ return SellerCollectionSnapshot(payment,if(seller==null&&legacy)originalCents(order) else when(payment){
   "COD"->sellerOutstanding(order)
   // A seller-managed PayNow or PayLater pending amount is not runner collection.
   else->0
@@ -62,7 +71,7 @@ internal fun collectionSnapshot(order:CustomerOrder):SellerCollectionSnapshot{
 internal fun sellerCollections(plan:Plan):List<SellerCollectionRow> = plan.stops.mapIndexedNotNull{i,s->
  val o=s.order?:return@mapIndexedNotNull null
  if(normalizedStatus(s.status)!="DELIVERED"||o.sellerAwb==null)return@mapIndexedNotNull null
- val c=o.sellerCollection?:collectionSnapshot(o)
+ val c=o.sellerCollection?:collectionSnapshot(o,legacy=true)
  SellerCollectionRow(s.orderId,o.sellerAwb,i+1,c.payment,c.cents,c.sellerReceivedCents)
 }
 internal fun applySellerPayment(plan:Plan,workspace:String,x:SellerPaymentPacket):Plan {
@@ -81,7 +90,7 @@ internal fun applySellerPayment(plan:Plan,workspace:String,x:SellerPaymentPacket
    if(cmp<0)continue
    if(cmp==0){require(fresh.copy(changedAt=old.changedAt)==old){"Conflicting seller payment at same revision"};continue}
   }
-  next[i]=s.copy(order=o.copy(sellerPayment=fresh,sellerCollection=o.sellerCollection?:if(normalizedStatus(s.status)=="DELIVERED")collectionSnapshot(o)else null))
+  next[i]=s.copy(order=o.copy(sellerPayment=fresh,sellerCollection=o.sellerCollection?:if(normalizedStatus(s.status)=="DELIVERED")collectionSnapshot(o,legacy=true)else null))
  }
  return plan.copy(stops=next)
 }
@@ -95,7 +104,7 @@ internal fun mergeSellerPayments(local:Plan,saved:Plan?,freeze:Boolean=true):Pla
   val persisted=old.order?:return@map s
   val payment=listOfNotNull(persisted.sellerPayment,o.sellerPayment).maxByOrNull{Instant.parse(it.changedAt)}
   val merged=o.copy(sellerPayment=payment,sellerCollection=persisted.sellerCollection?:o.sellerCollection)
-  val snapshot=merged.sellerCollection?:if(freeze&&normalizedStatus(s.status)=="DELIVERED")collectionSnapshot(if(normalizedStatus(old.status)=="DELIVERED")persisted else merged)else null
+  val snapshot=merged.sellerCollection?:if(freeze&&normalizedStatus(s.status)=="DELIVERED"){if(normalizedStatus(old.status)=="DELIVERED")collectionSnapshot(persisted,legacy=true)else collectionSnapshot(merged)}else null
   s.copy(order=merged.copy(sellerCollection=snapshot))
  })
 }

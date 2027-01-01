@@ -262,6 +262,9 @@ internal fun V6DeliveryCard(stop: Stop, index: Int, onReport: () -> Unit) {
         Text("Parcel Price : " + orderPrice(stop.order),
             color = V6White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         sellerPaymentLabel(stop.order)?.let{Text(it,color=if(sellerConfirmedPaid(stop.order))SGColors.Success else V6Gold,fontWeight=FontWeight.Bold)}
+        sellerOutstandingLabel(stop.order)?.let{Text(it,color=V6Gold)}
+        if(sellerPaymentChangedAfterDelivery(stop.order))Text("Payment changed after delivery. Reconcile collection.",color=V6Gold,fontWeight=FontWeight.Bold)
+        if(stop.order?.sellerPayment!=null)Text("Seller payment as last synced",color=V6White,fontSize=13.sp)
         // Both proof thumbnails sit directly below Parcel Price.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top) {

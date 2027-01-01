@@ -67,4 +67,22 @@ class LiveFirestoreTest {
    assertTrue(runCatching{c.fetch("seller",LivePacket(sha,"route","B-DEMO","2027-01-01T00:00:00Z",4,1))}.isFailure)
   }
  }
+ @Test fun paymentInboxUsesSeparateMailboxWithIntegrityAndAck(){
+  MockWebServer().use{server->
+   val raw="synthetic payment packet".toByteArray();val sha=sellerSHA(raw)
+   val fields=liveFields("sha" to liveString(sha),"kind" to liveString("payment"),"batch" to liveString("B-DEMO"),"published" to liveTime("2027-01-01T00:00:00Z"),"size" to liveInteger(raw.size),"parts" to liveInteger(1))
+   val doc=JSONObject().put("name","projects/demo/databases/(default)/documents/workspaces/seller/runners/runner/toRunnerPayment/"+sha).put("fields",fields)
+   server.enqueue(MockResponse().setBody(org.json.JSONArray().put(JSONObject().put("document",doc)).toString()))
+   server.enqueue(MockResponse().setBody(JSONObject().put("fields",liveFields("data" to liveBinary(raw))).toString()))
+   server.enqueue(MockResponse().setBody("{}"))
+   val root=server.url("/v1").toString().removeSuffix("/")
+   val c=LiveFirestore(LiveProject("demo-sg-live-sync","demo"),LiveAuth("runner","refresh","idtoken",Long.MAX_VALUE),{},root,root,root)
+   val p=c.list("seller","","toRunnerPayment").single()
+   assertArrayEquals(raw,c.fetch("seller",p,"toRunnerPayment"))
+   c.acknowledgeRoute("seller",p,"toRunnerPayment")
+   val query=server.takeRequest();assertTrue(query.body.readUtf8().contains("toRunnerPayment"))
+   assertTrue(server.takeRequest().path!!.endsWith("/toRunnerPayment/$sha/chunks/0"))
+   assertTrue(server.takeRequest().path!!.contains("/toRunnerPayment/$sha?updateMask.fieldPaths=runnerReceived"))
+  }
+ }
 }

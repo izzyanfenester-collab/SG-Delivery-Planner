@@ -65,4 +65,37 @@ class SellerPaymentSyncTest {
   val clean=detachedLiveState(old)
   assertTrue(clean.paymentCursor.isEmpty());assertTrue(clean.paymentSeen.isEmpty())
  }
+ @Test fun newUnconfirmedPayNowIsNotRunnerCollection(){
+   val p=plan();val o=p.stops[0].order!!.copy(paymentStatus="PAYNOW")
+   assertEquals(0L,collectionSnapshot(o).cents)
+   assertEquals(originalCents(o),collectionSnapshot(o,legacy=true).cents)
+ }
+ @Test fun actualGoSellerBytesImportConfirmCorrectAndPreserveDelivery(){
+  fun fixture(name:String)=requireNotNull(javaClass.getResourceAsStream("/b922-go-fixtures/$name.json")).use{it.readBytes()}
+  val x=readSellerRoute(fixture("route"))
+  val p=createSellerPlan(x,LocalDateTime.parse("2027-01-01T10:00:00"),8,"Normal","3.60").copy(sellerWorkspace="sellerA")
+  val initial=readSellerPayment(fixture("payment-initial"))
+  val loaded=applySellerPayment(p,"sellerA",initial)
+  assertEquals("PAYMENT PENDING",sellerPaymentLabel(loaded.stops[2].order))
+  val confirm=readSellerPayment(fixture("payment-confirmed"))
+  val paid=applySellerPayment(loaded,"sellerA",confirm)
+  assertEquals("PAYNOW",effectivePayment(paid.stops[0].order));assertTrue(sellerConfirmedPaid(paid.stops[0].order))
+  val delivered=paid.copy(stops=paid.stops.mapIndexed{i,s->if(i==0)s.copy(status="DELIVERED",completedAt="2027-01-01T11:00:00",reviewedAt="2027-01-01T11:00:00",order=s.order!!.copy(proofFileId="test-proof"))else s})
+  val saved=mergeSellerPayments(delivered,paid)
+  val correction=readSellerPayment(fixture("payment-correction"))
+  val corrected=applySellerPayment(saved,"sellerA",correction)
+  assertEquals("PAYMENT PENDING",sellerPaymentLabel(corrected.stops[0].order))
+  assertEquals(701L,sellerOutstanding(corrected.stops[0].order!!))
+  assertTrue(sellerPaymentChangedAfterDelivery(corrected.stops[0].order))
+  assertEquals("test-proof",corrected.stops[0].order!!.proofFileId)
+  assertEquals("DELIVERED",corrected.stops[0].status)
+  assertEquals(saved.stops.map{it.orderId},corrected.stops.map{it.orderId})
+  assertEquals(saved.geometry,corrected.geometry)
+  assertEquals(saved.stops.drop(1),corrected.stops.drop(1))
+  assertEquals(saved.stops[0].order!!.originalMessage,corrected.stops[0].order!!.originalMessage)
+  assertEquals(sellerCollections(saved),sellerCollections(corrected))
+  assertEquals(1001L,sellerCollections(corrected).single().sellerReceivedCents)
+  assertEquals(0L,sellerCollections(corrected).single().cents)
+  assertEquals(corrected,applySellerPayment(corrected,"sellerA",confirm))
+ }
 }

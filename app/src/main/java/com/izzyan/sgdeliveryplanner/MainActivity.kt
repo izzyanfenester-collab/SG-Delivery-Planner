@@ -1291,6 +1291,15 @@ fun Summary(vm: PlannerViewModel, p: Plan) {
             Column(Modifier.padding(SGDimensions.Normal), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Cash on hand and tax", style = MaterialTheme.typography.titleLarge)
                 Text("Enter these amounts manually, then save them with this route.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if(p.sellerBatchId!=null){
+                    val collections=sellerCollections(p)
+                    fun money(cents:Long)="SGD "+java.math.BigDecimal.valueOf(cents,2).toPlainString()
+                    DetailRow("Runner COD (expected)",money(collections.filter{it.payment=="COD"}.sumOf{it.cents}))
+                    DetailRow("Seller receipts at delivery",money(collections.sumOf{it.sellerReceivedCents}))
+                    Text("Seller receipts are not runner cash. Later payments require reconciliation.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    val changed=p.stops.count{sellerPaymentChangedAfterDelivery(it.order)}
+                    if(changed>0)Text("$changed delivered parcel(s) changed payment after delivery. Review with seller.",color=SGColors.Warning,fontWeight=FontWeight.Bold)
+                }
                 CurrencyField("Cash on hand", cash, { if (validCurrencyInput(it)) cash = it }, !vm.busy)
                 CurrencyField("Tax", tax, { if (validCurrencyInput(it)) tax = it }, !vm.busy)
                 Text("Cash on Hand: ${formatCurrency(cash)}")
