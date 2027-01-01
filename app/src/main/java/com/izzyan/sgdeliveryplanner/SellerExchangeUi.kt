@@ -33,7 +33,7 @@ internal fun readSellerFile(context:Context,uri:Uri):SellerImport {
 
 @Composable internal fun SellerImportButton(vm:PlannerViewModel){
  val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)vm.previewSellerFile(uri)}
- SecondaryAction("Import Seller Route", {pick.launch(arrayOf("*/*"))}, enabled=!vm.busy)
+ OutlinedButton(onClick={pick.launch(arrayOf("*/*"))}, enabled=!vm.busy, modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Import Seller Route")}
 }
 
 @Composable internal fun SellerRoutePreview(vm:PlannerViewModel){
@@ -94,7 +94,7 @@ internal fun writeSellerResults(context:Context,plan:Plan):File{
  val scope=rememberCoroutineScope()
  var working by remember(p.id){mutableStateOf(false)}
  var confirm by remember(p.id){mutableStateOf(false)}
- SecondaryAction(if(working)"Preparing results…" else "Share Delivery Results",{confirm=true},enabled=!vm.busy&&!working)
+ OutlinedButton(onClick={confirm=true},enabled=!vm.busy&&!working,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(if(working)"Preparing results…" else "Share Delivery Results")}
  if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Share results with seller?")},text={Text("Includes delivery statuses, times and any proof photos for this batch. Share only with the assigned seller. Payment amounts will not be automatically confirmed.")},
   confirmButton={Button(onClick={confirm=false;working=true;scope.launch{try{
     val file=withContext(Dispatchers.IO){writeSellerResults(context,p)}
