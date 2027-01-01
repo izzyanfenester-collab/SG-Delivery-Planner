@@ -104,4 +104,42 @@ class SellerPaymentSyncTest {
   assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
   requireRunnerPaymentProject("com.izzyan.sgdeliveryplanner","production-project")
  }
+ private fun goFixturePlan():Plan{
+   val x=readSellerRoute(requireNotNull(javaClass.getResourceAsStream("/b922-go-fixtures/route.json")).use{it.readBytes()})
+   return createSellerPlan(x,LocalDateTime.parse("2027-01-01T09:00:00"),8,"Normal","3.60").copy(sellerWorkspace="sellerA")
+ }
+ private fun finished(p:Plan):Plan{
+   val t="2027-01-01T11:00:00"
+   return p.copy(current=p.stops.size,reviewedFinishedAt=t,summarySavedAt=t,stops=p.stops.map{it.copy(status="DELIVERED",completedAt=t,reviewedAt=t)})
+ }
+ @Test fun seller21ReceivesExactLegacyTotalsAndNoV1FieldsForOldRoutes(){
+   val p=goFixturePlan()
+   val done=mergeSellerPayments(finished(p),p)
+   val x=requireNotNull(liveSummary(done))
+   assertNull(x.paymentSyncVersion);assertNull(x.sellerDirectCents);assertNull(x.collections)
+   assertEquals(1001L,x.codCents);assertEquals(1001L,x.payNowCents);assertEquals(1001L,x.payLaterCents)
+   val raw=requireNotNull(liveSummaryPayload(done,null))
+   val json=com.google.gson.JsonParser.parseString(raw.toString(Charsets.UTF_8)).asJsonObject
+   assertEquals(setOf("batchId","routeSha256","at","delivered","onHold","pending","total","codCents","payNowCents","payLaterCents","cashOnHand","remark","report"),json.keySet())
+   assertFalse(x.report.contains("Seller receipts at delivery"))
+   assertTrue(buildSummaryReport(done).contains("Seller receipts at delivery"))
+   assertNull(liveSummaryPayload(done,sellerSHA(raw)))
+ }
+ @Test fun latePaymentDoesNotRewriteAlreadySentLegacySummaryAndNewBatchesUseV1(){
+   val p=goFixturePlan();val legacy=finished(p)
+   val raw=requireNotNull(liveSummaryPayload(legacy,null))
+   val packet=packet(p)
+   val late=applySellerPayment(legacy,"sellerA",packet)
+   assertNull(liveSummaryPayload(late,sellerSHA(raw)))
+   val changed=late.copy(summarySavedAt="2027-01-01T11:01:00",remark="Reviewed")
+   val revised=requireNotNull(liveSummary(changed))
+   assertEquals(1,revised.paymentSyncVersion);assertEquals(1001L,revised.codCents)
+   assertNotNull(liveSummaryPayload(changed,sellerSHA(raw)))
+   val before=applySellerPayment(p,"sellerA",packet)
+   val delivered=mergeSellerPayments(finished(before),before)
+   val newSummary=requireNotNull(liveSummary(delivered))
+   assertEquals(1,newSummary.paymentSyncVersion);assertEquals(1001L,newSummary.sellerDirectCents)
+   assertEquals(0L,newSummary.codCents);assertEquals(0L,newSummary.payNowCents)
+   assertEquals(0L,newSummary.collections!!.first().cents)
+ }
 }

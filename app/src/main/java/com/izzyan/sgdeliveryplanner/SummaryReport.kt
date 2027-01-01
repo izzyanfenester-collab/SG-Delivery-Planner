@@ -44,7 +44,7 @@ private val reportDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.
 private val reportTimeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 
 /** One set of values drives the preview, clipboard and shared report. */
-private fun summaryReportFields(plan: Plan): List<Pair<String, String>> {
+private fun summaryReportFields(plan: Plan, includeSellerPaymentDetails:Boolean=true): List<Pair<String, String>> {
     val summary = deliverySummary(plan)
     val start = LocalDateTime.parse(summary.start)
     fun reportTime(value: String): String {
@@ -68,7 +68,7 @@ private fun summaryReportFields(plan: Plan): List<Pair<String, String>> {
         "Tax" to formatTax(plan),
         "Rate" to plan.exchangeRate,
         "Remark" to plan.remark
-    ) + if(plan.sellerBatchId!=null) {
+    ) + if(includeSellerPaymentDetails&&plan.sellerBatchId!=null) {
         val c=sellerCollections(plan)
         fun sgd(cents:Long)="SGD "+java.math.BigDecimal.valueOf(cents,2).toPlainString()
         listOf("Runner COD (expected)" to sgd(c.filter{it.payment=="COD"}.sumOf{it.cents}),
@@ -78,9 +78,11 @@ private fun summaryReportFields(plan: Plan): List<Pair<String, String>> {
     }else emptyList()
 }
 
-fun buildSummaryReport(plan: Plan): String = buildString {
+fun buildSummaryReport(plan: Plan): String = buildSummaryReport(plan,true)
+
+internal fun buildSummaryReport(plan: Plan,includeSellerPaymentDetails:Boolean):String=buildString {
     append("Delivery Report Summary")
-    summaryReportFields(plan).forEach { (label, value) ->
+    summaryReportFields(plan,includeSellerPaymentDetails).forEach { (label, value) ->
         append('\n').append(label).append(": ").append(value)
     }
 }

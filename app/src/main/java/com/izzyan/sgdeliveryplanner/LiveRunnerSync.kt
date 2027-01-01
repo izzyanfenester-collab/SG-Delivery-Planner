@@ -68,7 +68,7 @@ internal fun verifyCompletedForUnpair(plans:List<Plan>){
 }
 internal data class LiveResultUpload(val manifest:SellerResultManifest,val files:Map<String,String>)
 internal data class LiveSummaryUpload(val batchId:String,val routeSha256:String,val at:String,val delivered:Int,val onHold:Int,val pending:Int,val total:Int,
- val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String,val report:String, val paymentSyncVersion:Int=1,val sellerDirectCents:Long=0,val collections:List<SellerCollectionRow> = emptyList())
+ val codCents:Long,val payNowCents:Long,val payLaterCents:Long,val cashOnHand:String,val remark:String,val report:String, val paymentSyncVersion:Int?=null,val sellerDirectCents:Long?=null,val collections:List<SellerCollectionRow>?=null)
 internal fun liveProofCopy(store:OrderProofStore,id:String):ByteArray{
  val file=store.file(id)?:error("Saved proof is missing")
  if(file.length() in 1..(220*1024))return file.readBytes()
@@ -80,15 +80,30 @@ internal fun liveProofCopy(store:OrderProofStore,id:String):ByteArray{
   finally{if(reduced!==bitmap)reduced.recycle()}
  }finally{bitmap.recycle()}
 }
-internal fun liveSummary(plan:Plan):LiveSummaryUpload?{
+internal fun liveSummary(plan:Plan,legacy:Boolean=plan.stops.none{it.order?.sellerPayment!=null}):LiveSummaryUpload?{
  if(activeDeliveryPlan(plan)!=null)return null
  val time=sellerResultTime(plan.summarySavedAt?:plan.reviewedFinishedAt?:plan.actualCompletion);if(time.isEmpty())return null
  val delivered=plan.stops.filter{normalizedStatus(it.status)=="DELIVERED"}
  val hold=plan.stops.count{normalizedStatus(it.status)=="ON_HOLD"}
- val collections=sellerCollections(plan)
- fun total(payment:String)=collections.filter{it.payment==payment}.sumOf{it.cents}
+ // Seller .21 predates the payment mailbox and validates the legacy totals
+ // against the immutable dispatched route, not the runner's collected funds.
+ // Without an overlay, transmit the exact old wire contract and report text.
+ val collections=if(legacy)null else sellerCollections(plan)
+ fun total(payment:String)=if(legacy)delivered.filter{it.order?.paymentStatus==payment}.sumOf{it.order?.parcelPrice?.movePointRight(2)?.longValueExact()?:0}
+   else requireNotNull(collections).filter{it.payment==payment}.sumOf{it.cents}
  return LiveSummaryUpload(requireNotNull(plan.sellerBatchId),requireNotNull(plan.sellerRouteSha),time,delivered.size,hold,plan.stops.size-delivered.size-hold,
- plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan).take(4096),1,collections.sumOf{it.sellerReceivedCents},collections)
+ plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan,!legacy).take(4096),if(legacy)null else 1,collections?.sumOf{it.sellerReceivedCents},collections)
+}
+internal fun liveSummaryPayload(plan:Plan,lastSent:String?):ByteArray?{
+ val summary=liveSummary(plan)?:return null
+ fun bytes(x:LiveSummaryUpload)=sellerGson.toJson(x).toByteArray(Charsets.UTF_8)
+ val raw=bytes(summary)
+ if(sellerSHA(raw)==lastSent)return null
+ // An existing legacy report already accepted at exactly this saved timestamp
+ // cannot be replaced by another payload just because a late seller payment
+ // snapshot arrived after delivery. An explicit summary save advances time.
+ if(summary.paymentSyncVersion!=null&&lastSent!=null&&sellerSHA(bytes(requireNotNull(liveSummary(plan,legacy=true))))==lastSent)return null
+ return raw
 }
 internal class RunnerLiveService(private val context:Context,private val repo:Repository){
  companion object{private val mutex=Mutex(); @Volatile private var cachedAuth:LiveAuth?=null}
@@ -249,9 +264,9 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
       s.sent[proofSlot]=proofVersion;storage.save(s)
      }catch(e:LiveHttpException){throw e}catch(e:Exception){proofPending=true}
     }
-    liveSummary(plan)?.let{x->
-     val raw=sellerGson.toJson(x).toByteArray();val slot="$id/summary";val h=sellerSHA(raw)
-     if(s.sent[slot]!=h){c.send(s.seller,"summary",batch,raw);s.sent[slot]=h;storage.save(s)}
+    val slot="$id/summary"
+    liveSummaryPayload(plan,s.sent[slot])?.let{raw->
+     val h=sellerSHA(raw);c.send(s.seller,"summary",batch,raw);s.sent[slot]=h;storage.save(s)
     }
    }
    s.last=java.time.Instant.now().toString();s.notice=if(proofPending)"Connected · proof waiting or use manual Share Results" else "Connected · last sync "+s.last;s.notice+=paymentWarning;storage.save(s);newIds

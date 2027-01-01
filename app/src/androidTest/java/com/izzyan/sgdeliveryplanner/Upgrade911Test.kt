@@ -58,6 +58,8 @@ class Upgrade911Test {
         if(phase!="before"){
             assertTrue(legacy.owners.isEmpty())
             assertFalse(legacy.unpairPending)
+            assertTrue(legacy.paymentCursor.isEmpty())
+            assertTrue(legacy.paymentSeen.isEmpty())
             val detached=detachedLiveState(legacy)
             assertEquals("seller-old",detached.owners["route-old"])
             assertEquals("",detached.seller)
