@@ -170,11 +170,78 @@ jobs:
           cp app/build/reports/b916-runner-results.zip dist/Runner-Demo-Results.zip
           git rev-parse HEAD > dist/commit.txt
           (cd dist && sha256sum SG-Delivery-B916-TESTING.apk > SG-Delivery-B916-TESTING.apk.sha256)
+      - name: Split verified APK into downloadable pieces
+        run: |
+          split -b 20M -d -a 2 dist/SG-Delivery-B916-TESTING.apk dist/part-
+          (cd dist && sha256sum part-* > parts.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: SG-Delivery-B916-Seller-Route-TESTING
-          path: dist/
+          name: B916-verified-metadata
+          path: |
+            dist/*.txt
+            dist/*.sha256
+            dist/Runner-Demo-Results.zip
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-00
+          path: dist/part-00
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-01
+          path: dist/part-01
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-02
+          path: dist/part-02
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-03
+          path: dist/part-03
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-04
+          path: dist/part-04
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-05
+          path: dist/part-05
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-06
+          path: dist/part-06
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-07
+          path: dist/part-07
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-08
+          path: dist/part-08
+          compression-level: 0
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: B916-apk-part-09
+          path: dist/part-09
+          compression-level: 0
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
