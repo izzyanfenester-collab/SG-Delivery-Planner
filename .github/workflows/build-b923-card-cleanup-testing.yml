@@ -1,7 +1,7 @@
 name: Build SG Delivery B923 Clean Cards TESTING
 on:
   push:
-    branches: [feature/build-922-payment-sync-testing]
+    branches: [feature/build-923-card-cleanup-testing]
   workflow_dispatch:
 concurrency:
   group: sg-delivery-b923-testing
@@ -11,7 +11,7 @@ permissions:
   actions: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/feature/build-922-payment-sync-testing'
+    if: github.ref == 'refs/heads/feature/build-923-card-cleanup-testing'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
