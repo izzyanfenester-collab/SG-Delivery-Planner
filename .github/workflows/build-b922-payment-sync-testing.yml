@@ -155,7 +155,8 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.izzyan.sgdeliveryplanner.SellerPaymentLive922Test
+          script: |
+            ./gradlew --init-script "$RUNNER_TEMP/b907-central-mirror.init.gradle" connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.izzyan.sgdeliveryplanner.SellerPaymentLive922Test || { adb logcat -d -s AndroidRuntime Room SQLiteLog; exit 1; }
       - name: Verify APK and regression results
         run: |
           set -euo pipefail

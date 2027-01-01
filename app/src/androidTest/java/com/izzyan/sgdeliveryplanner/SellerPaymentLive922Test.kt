@@ -31,7 +31,11 @@ class SellerPaymentLive922Test {
   val packet=SellerPaymentPacket("SG-DELIVERY-PAYMENT-1","B-QA922","a".repeat(64),listOf(SellerPaymentRow(1,"QA-1","S270101001","PAYNOW",5500,5500,true,"2027-01-01T02:01:00Z")))
   val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
   // Different Repository, same Room DB as actual RunnerLiveWorker.
-  runBlocking{assertTrue(Repository(app).dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(packet).toByteArray()))}
+  runBlocking{
+   val worker=Repository(app)
+   assertTrue(worker.dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(packet).toByteArray()))
+   assertTrue(sellerConfirmedPaid(vm.repo.decode(vm.repo.dao.route(route.id)!!).stops[0].order))
+  }
   ui.waitUntil(20000){ui.onAllNodesWithText("PAID · NO COLLECTION").fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithText("PAID · NO COLLECTION").assertExists()
   ui.onNodeWithText("PAID",useUnmergedTree=true).assertExists()
@@ -43,5 +47,12 @@ class SellerPaymentLive922Test {
   val saved=runBlocking{vm.repo.decode(vm.repo.dao.route(route.id)!!)}
   assertTrue(sellerConfirmedPaid(saved.stops[0].order))
   assertEquals(0L,sellerOutstanding(saved.stops[0].order!!))
+  val correction=packet.copy(rows=listOf(packet.rows[0].copy(receivedCents=300,confirmed=false,changedAt="2027-01-01T02:02:00Z")))
+  runBlocking{assertTrue(Repository(app).dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(correction).toByteArray()))}
+  ui.waitUntil(20000){ui.onAllNodesWithText("PAYMENT PENDING").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("PAYMENT PENDING").assertExists()
+  ui.onNodeWithText("Outstanding: S$52.00").assertExists()
+  ui.onNodeWithText("PAID",useUnmergedTree=true).assertDoesNotExist()
+  ui.runOnIdle{assertEquals(route.stops[1],vm.route!!.stops[1])}
  }
 }

@@ -73,7 +73,21 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 }
             }catch(e:CancellationException){throw e}
             catch(_:Exception){liveFailureCount=(liveFailureCount+1).coerceAtMost(5);liveRetryAt=android.os.SystemClock.elapsedRealtime()+30_000L*(1L shl liveFailureCount) /* Durable progress remains for retry. */}
-            finally{liveStatus=liveService.stateNotice();liveBusy=false}
+            finally{
+                // The DB is authoritative, including after a background worker finishes
+                // immediately before this foreground refresh or after process restoration.
+                runCatching { refreshDisplayedSellerPayment() }
+                liveStatus=liveService.stateNotice();liveBusy=false
+            }
+        }
+    }
+    private suspend fun refreshDisplayedSellerPayment(){
+        val active=route?.takeIf{it.sellerBatchId!=null}?.id
+        val preview=reportPreview?.takeIf{it.sellerBatchId!=null}?.id
+        for(id in listOfNotNull(active,preview).distinct()){
+            val saved=repo.dao.route(id)?.let(repo::decode)?:continue
+            route?.takeIf{it.id==id}?.let{current->route=mergeSellerPayments(current,saved,freeze=false)}
+            reportPreview?.takeIf{it.id==id}?.let{current->reportPreview=mergeSellerPayments(current,saved,freeze=false)}
         }
     }
     private fun wakeLive(){if(livePaired)runCatching{enqueueRunnerLive(getApplication())};if(livePaired)syncLive()}

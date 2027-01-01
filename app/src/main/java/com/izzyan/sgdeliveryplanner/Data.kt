@@ -70,9 +70,20 @@ class PostalResolutionException(val failures: List<PostalLookupFailure>) : Plann
     "Could not find ${failures.size} postal code(s) in the saved Singapore index. Review the affected orders or choose their locations on the map."
 )
 
+// WorkManager and the foreground ViewModel run in the app's default process.
+// Share one Room open-helper and invalidation tracker for that process.  Separate
+// repositories still isolate their other state, but a worker's committed write must
+// invalidate the active route's Flow immediately without a binder rendezvous.
+private object PlannerDatabases {
+ private val instances=java.util.WeakHashMap<Context,PlannerDb>()
+ @Synchronized fun forContext(context:Context):PlannerDb{
+  val app=context.applicationContext
+  return instances.getOrPut(app){Room.databaseBuilder(app,PlannerDb::class.java,"planner.db").build()}
+ }
+}
 class Repository(context:Context) {
  private val gson=Gson()
- val dao=Room.databaseBuilder(context,PlannerDb::class.java,"planner.db").enableMultiInstanceInvalidation().build().dao()
+ val dao=PlannerDatabases.forContext(context).dao()
  private val api=createRoutingApi()
  private val offlinePostals=OfflinePostalIndex(context)
  private val offlineApp = context.applicationContext
