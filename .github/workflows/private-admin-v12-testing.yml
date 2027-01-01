@@ -64,12 +64,16 @@ jobs:
           api-level: 35
           arch: x86_64
           disable-animations: true
-          script: python3 admin-android/ci/verify-v12-testing.py | tee dist/ui-test.log
+          script: bash -o pipefail -c "python3 admin-android/ci/verify-v12-testing.py | tee dist/ui-test.log"
       - name: Encrypt validated APK for private owner delivery
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          grep -F "PASS native locked admin, original runner controls preserved, separate Manage Sellers login" dist/ui-test.log
+          grep -F "PASS fingerprint survives relaunch in isolated TESTING package" dist/ui-test.log
+          grep -F "PASS Revoke, long press on a child button, long press revoked runner and confirm delete" dist/ui-test.log
+          grep -F "PASS isolated seller password and test-email checks" dist/ui-test.log
           cat > "$RUNNER_TEMP/recipient.crt" <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEVzCCAr+gAwIBAgIUWaRxjKCwRfOV5bafVAsayZzjeoAwDQYJKoZIhvcNAQEL

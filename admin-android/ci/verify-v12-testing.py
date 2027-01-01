@@ -113,9 +113,11 @@ time.sleep(1)
 shell("input","keyevent",*["KEYCODE_"+d for d in emulator_pin],"KEYCODE_ENTER")
 time.sleep(1)
 expect("Generate activation code","Manage devices")
-for _ in range(3):
+width,height=map(int,re.findall(r"(\d+)x(\d+)",shell("wm","size"))[-1])
+for _ in range(6):
     if any(txt(n)=="Manage Sellers" for n in ui()):break
-    shell("input","swipe",500,1500,500,700,350)
+    shell("input","swipe",width//2,9*height//10,width//2,2*height//5,550)
+    time.sleep(.6)
 touch("Manage Sellers")
 expect("Manage Sellers • TESTING","Connect seller administration","Connect")
 assert any(txt(n)=="admin-testing@sgdelivery.example" for n in ui())
