@@ -14,6 +14,55 @@ import java.time.ZoneId
 
 class PlannerViewModel @JvmOverloads constructor(app: Application, private val exchangeRateProvider: ExchangeRateProvider = OnlineExchangeRateProvider()) : AndroidViewModel(app) {
     val repo = Repository(app)
+    internal val liveService=RunnerLiveService(app,repo)
+    internal var livePaired by mutableStateOf(false)
+        private set
+    internal var liveStatus by mutableStateOf("Not paired")
+        private set
+    internal var liveBusy by mutableStateOf(false)
+        private set
+    private var livePollJob:kotlinx.coroutines.Job?=null
+    private var liveFailureCount=0
+    private var liveRetryAt=0L
+    private fun startLivePolling(){
+        if(livePollJob?.isActive==true)return
+        livePollJob=viewModelScope.launch{while(livePaired){syncLive();kotlinx.coroutines.delay(if(activeRoute!=null)25_000L else 60_000L)}}
+    }
+    internal fun pairLive(code:String){
+        if(liveBusy)return
+        liveBusy=true
+        viewModelScope.launch{
+            try{liveService.pair(code);livePaired=true;liveStatus="Paired with seller"}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){liveStatus="Pairing failed: "+(e.message?:"Try again")}
+            finally{liveBusy=false}
+            if(livePaired)startLivePolling()
+        }
+    }
+    internal fun syncLive(){
+        if(liveBusy||!livePaired||android.os.SystemClock.elapsedRealtime()<liveRetryAt)return
+        liveBusy=true
+        viewModelScope.launch{
+            try{
+                val ids=liveService.sync();liveFailureCount=0;liveRetryAt=0L
+                if(ids.isNotEmpty())notice="New seller route received · exact AWB sequence"
+                // A background worker may have persisted this route before the app opens.
+                // Never displace another active delivery or interrupt a report.
+                if(activeRoute==null&&!busy&&screen=="Home"){
+                    val selected=ids.firstOrNull()?:liveService.receivedUnstarted().firstOrNull()
+                    val saved=selected?.let{repo.dao.route(it)}?.let(repo::decode)
+                    if(saved!=null&&activeDeliveryPlan(saved)!=null){
+                        check(prefs.edit().putString("active",saved.id).commit())
+                        route=saved;screen="Route"
+                        notice="Seller route ready · exact AWB sequence"
+                    }
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){liveFailureCount=(liveFailureCount+1).coerceAtMost(5);liveRetryAt=android.os.SystemClock.elapsedRealtime()+30_000L*(1L shl liveFailureCount) /* Durable progress remains for retry. */}
+            finally{liveStatus=liveService.stateNotice();liveBusy=false}
+        }
+    }
+    private fun wakeLive(){if(livePaired)runCatching{enqueueRunnerLive(getApplication())};if(livePaired)syncLive()}
     private val offlineMaps = OfflineMapPackageManager(app)
     internal var offlineMapStatus by mutableStateOf(offlineMaps.status())
         private set
@@ -114,7 +163,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 val current = route?.takeIf { it.id == request.routeId } ?: error("Route changed. Open the correct order and try again.")
                 val old = current.stops.single { it.orderId == request.orderId }.order
                 val updated = updateOrderProof(current,request.orderId,request.kind,requireNotNull(newId),LocalDateTime.now(singapore).toString())
-                repo.save(updated); route = updated
+                repo.save(updated); route = updated; wakeLive()
                 newId = null
                 val oldId = if (request.kind == ProofKind.PAYMENT) old?.paymentProofFileId else old?.proofFileId
                 if (updated.stops.none { it.order?.paymentProofFileId == oldId || it.order?.proofFileId == oldId }) {
@@ -250,6 +299,10 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     }
 
     init {
+        viewModelScope.launch {
+            livePaired=liveService.paired();liveStatus=liveService.stateNotice()
+            if(livePaired){runCatching{scheduleRunnerLive(getApplication())};startLivePolling()}
+        }
         viewModelScope.launch {
             val active = prefs.getString("active", null)
             if (active != null) busy = true
@@ -576,6 +629,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 // Persist before advancing the visible stop so a failed save does not lose a delivery action.
                 repo.save(updated)
                 route = updated
+                wakeLive()
                 // Delivery completion and report updates are intentionally silent.
                 if (activeDeliveryPlan(updated) == null) {
                     clearCompletedSelection(updated)
@@ -609,6 +663,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 }
                 repo.save(updated)
                 route = updated
+                wakeLive()
                 if (activeDeliveryPlan(updated) != null) {
                     prefs.edit().putString("active", updated.id).apply()
                     screen = "Delivery"
@@ -633,7 +688,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
             if ((cash.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
             val taxRm = updated.historicalTaxRm?.let { normalizedCurrency(it) ?: return false }
             if (taxRm != null && (taxRm.toBigDecimalOrNull()?.signum() ?: -1) < 0) return false
-            repo.save(decoded.copy(cashOnHand = cash, historicalTaxRm = taxRm, remark = updated.remark.trim().take(1000)))
+            repo.save(decoded.copy(cashOnHand = cash, historicalTaxRm = taxRm, remark = updated.remark.trim().take(1000), summarySavedAt=if(decoded.sellerBatchId!=null) LocalDateTime.now(singapore).toString() else decoded.summarySavedAt));wakeLive()
             true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
     }
@@ -659,6 +714,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                 latestExchangeRate = normalizedRate
                 prefs.edit().putString("exchangeRate", normalizedRate).apply()
                 route = updated
+                wakeLive()
                 clearCompletedSelection(updated)
                 message = ""
                 notice = "Summary saved."

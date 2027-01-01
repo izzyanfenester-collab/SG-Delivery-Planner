@@ -485,6 +485,7 @@ fun Home(vm: PlannerViewModel) {
         }
 
         SellerImportButton(vm)
+        LiveSyncButton(vm)
 
         if (vm.draftOrders.isNotEmpty()) {
             Text("Orders found: " + vm.planningOrders().size +

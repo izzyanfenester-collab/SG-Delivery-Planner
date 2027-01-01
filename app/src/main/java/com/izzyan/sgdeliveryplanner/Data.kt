@@ -59,7 +59,7 @@ class PostalResolutionException(val failures: List<PostalLookupFailure>) : Plann
 
 class Repository(context:Context) {
  private val gson=Gson()
- val dao=Room.databaseBuilder(context,PlannerDb::class.java,"planner.db").build().dao()
+ val dao=Room.databaseBuilder(context,PlannerDb::class.java,"planner.db").enableMultiInstanceInvalidation().build().dao()
  private val api=createRoutingApi()
  private val offlinePostals=OfflinePostalIndex(context)
  private val offlineApp = context.applicationContext
