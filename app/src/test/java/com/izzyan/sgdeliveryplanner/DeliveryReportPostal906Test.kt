@@ -123,6 +123,36 @@ class DeliveryReportPostal906Test {
         println("B906 postal-only text checks: $count")
     }
 
+    @Test fun sellerAwbUsesExactParcelAndAppearsInPreviewHistoryAndSharedPng() {
+        val raw = requireNotNull(javaClass.getResourceAsStream("/b916-demo-seller-route.json")).use { it.readBytes() }
+        val imported = readSellerRoute(raw)
+        val plan = createSellerPlan(imported, LocalDateTime.parse("2027-01-01T09:00:00"), 8, "Normal", "3.60")
+        val checked = plan.copy(stops = plan.stops.map { it.copy(status="DELIVERED", completedAt=timestamp) })
+        val saved = PlanJson.decode(PlanJson.encode(checked))
+        assertTrue(saved.stops.groupBy { it.place.postal }.values.any { it.size > 1 })
+        for ((i, s) in saved.stops.withIndex()) {
+            val awb = imported.route.parcels[i].awb
+            val text = singleDeliveryReportText(s, i, generated)
+            assertEquals(listOf("Delivery Report", s.place.postal, "AWB : $awb"), text.lines().take(3))
+            assertEquals(1, text.lines().count { it.startsWith("AWB :") })
+            assertFalse(singleDeliveryReportText(s.copy(order=s.order!!.copy(sellerAwb=null)),i,generated).contains("AWB :"))
+            val preview = generateSingleDeliveryReport(app,checked.stops[i],i)
+            val history = generateSingleDeliveryReport(app,s,i)
+            assertArrayEquals(preview.readBytes(),history.readBytes())
+            val share = singleDeliveryShareIntent(app,history)
+            val uri = requireNotNull(share.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertArrayEquals(history.readBytes(),requireNotNull(app.contentResolver.openInputStream(uri)).use { it.readBytes() })
+            val rendered = BitmapFactory.decodeFile(history.absolutePath)
+            val withoutAwb = BitmapFactory.decodeFile(generateSingleDeliveryReport(app,s.copy(order=s.order!!.copy(sellerAwb=null)),i).absolutePath)
+            assertEquals(1080,rendered.width)
+            assertTrue("AWB line should enlarge or preserve layout", rendered.height >= withoutAwb.height)
+            assertFalse("AWB must change rendered image", rendered.sameAs(withoutAwb))
+            if (i==0) history.copyTo(File("build/reports/b917-awb-report.png"),overwrite=true)
+            rendered.recycle(); withoutAwb.recycle()
+        }
+        assertEquals(PlanJson.encode(checked),PlanJson.encode(saved))
+    }
+
     @Test fun historyAndShareUseIdenticalPngWithoutChangingSavedStops() {
         // Public CI uses a bundled image as test proof. No customer photos or personal details.
         val file=File(app.cacheDir,"sample-proof.png")

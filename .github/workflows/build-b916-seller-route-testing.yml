@@ -1,4 +1,4 @@
-name: Build SG Delivery B916 Seller Route Exchange TESTING
+name: Build SG Delivery B917 Delivery Report AWB TESTING
 on:
   push:
     branches: [feature/build-916-seller-route-exchange-testing]
@@ -148,7 +148,7 @@ jobs:
           "$bt/zipalign" -c -P 16 4 "$apk"
           "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
           "$bt/aapt" dump badging "$apk" > dist/badging.txt
-          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b916' versionCode='126' versionName='1.5.05-b916-testing'" dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryplanner.testing.b917' versionCode='127' versionName='1.5.06-b917-testing'" dist/badging.txt
           python3 - <<'PYTEST'
           import os,zipfile,xml.etree.ElementTree as ET
           from pathlib import Path
@@ -166,86 +166,88 @@ jobs:
           print("Unit test totals",totals)
           Path("dist/test-results.txt").write_text(str(totals))
           PYTEST
-          cp "$apk" dist/SG-Delivery-B916-TESTING.apk
+          cp "$apk" dist/SG-Delivery-B917-TESTING.apk
           cp app/build/reports/b916-runner-results.zip dist/Runner-Demo-Results.zip
+          cp app/build/reports/b917-awb-report.png dist/Delivery-Report-AWB.png
           git rev-parse HEAD > dist/commit.txt
-          (cd dist && sha256sum SG-Delivery-B916-TESTING.apk > SG-Delivery-B916-TESTING.apk.sha256)
+          (cd dist && sha256sum SG-Delivery-B917-TESTING.apk > SG-Delivery-B917-TESTING.apk.sha256)
       - name: Split verified APK into downloadable pieces
         run: |
-          split -b 20M -d -a 2 dist/SG-Delivery-B916-TESTING.apk dist/part-
+          split -b 20M -d -a 2 dist/SG-Delivery-B917-TESTING.apk dist/part-
           (cd dist && sha256sum part-* > parts.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-verified-metadata
+          name: B917-verified-metadata
           path: |
             dist/*.txt
             dist/*.sha256
             dist/Runner-Demo-Results.zip
+            dist/Delivery-Report-AWB.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-00
+          name: B917-apk-part-00
           path: dist/part-00
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-01
+          name: B917-apk-part-01
           path: dist/part-01
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-02
+          name: B917-apk-part-02
           path: dist/part-02
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-03
+          name: B917-apk-part-03
           path: dist/part-03
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-04
+          name: B917-apk-part-04
           path: dist/part-04
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-05
+          name: B917-apk-part-05
           path: dist/part-05
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-06
+          name: B917-apk-part-06
           path: dist/part-06
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-07
+          name: B917-apk-part-07
           path: dist/part-07
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-08
+          name: B917-apk-part-08
           path: dist/part-08
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: B916-apk-part-09
+          name: B917-apk-part-09
           path: dist/part-09
           compression-level: 0
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: B916-verification-reports
+          name: B917-verification-reports
           path: |
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
