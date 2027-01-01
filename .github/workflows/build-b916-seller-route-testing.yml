@@ -162,10 +162,12 @@ jobs:
           totals={k:sum(int(t.attrib[k]) for t in results) for k in ("tests","failures","errors","skipped")}
           suite=next(s for s in results if s.attrib["name"].endswith("SellerRouteExchangeTest"))
           assert int(suite.attrib["tests"]) >= 3 and not any(totals[k] for k in ("failures","errors","skipped"))
+          assert any(r.attrib["name"].endswith("SellerResultExchangeTest") and int(r.attrib["tests"])==1 for r in results)
           print("Unit test totals",totals)
           Path("dist/test-results.txt").write_text(str(totals))
           PYTEST
           cp "$apk" dist/SG-Delivery-B916-TESTING.apk
+          cp app/build/reports/b916-runner-results.zip dist/Runner-Demo-Results.zip
           git rev-parse HEAD > dist/commit.txt
           (cd dist && sha256sum SG-Delivery-B916-TESTING.apk > SG-Delivery-B916-TESTING.apk.sha256)
       - uses: actions/upload-artifact@v4
