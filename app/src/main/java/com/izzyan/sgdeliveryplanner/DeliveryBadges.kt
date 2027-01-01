@@ -2,12 +2,6 @@ package com.izzyan.sgdeliveryplanner
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Column
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,16 +36,13 @@ fun PaymentModeStamp(order: CustomerOrder?, modifier: Modifier = Modifier, size:
         else -> null
     }
     if (image != null) {
-        Column(modifier=modifier,horizontalAlignment=Alignment.CenterHorizontally) {
         Image(
             painter = painterResource(image),
             contentDescription = if (effectivePayment(order)?.uppercase(Locale.ENGLISH) == "COD")
                 "Cash on Delivery" else "PayNow",
-            modifier = Modifier.size(size).graphicsLayer(rotationZ = 35f),
+            modifier = modifier.size(size).graphicsLayer(rotationZ = 35f),
             contentScale = ContentScale.Fit
         )
-        if(sellerConfirmedPaid(order))Text("PAID",color=Color(0xFF04F404),fontSize=14.sp,fontWeight=FontWeight.Bold)
-        }
     }
 }
 

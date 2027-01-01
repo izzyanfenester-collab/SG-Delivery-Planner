@@ -15,7 +15,7 @@ class SellerPaymentSyncTest {
  }
  @Test fun exactIdentityAndPersistence(){
   val p=plan();val x=packet(p);val next=applySellerPayment(p,"sellerA",readSellerPayment(sellerGson.toJson(x).toByteArray()))
-  assertTrue(sellerConfirmedPaid(next.stops[0].order));assertEquals("PAYNOW",effectivePayment(next.stops[0].order));assertEquals("PAID · NO COLLECTION",sellerPaymentLabel(next.stops[0].order))
+  assertTrue(sellerConfirmedPaid(next.stops[0].order));assertEquals("PAYNOW",effectivePayment(next.stops[0].order));assertNull(sellerPaymentLabel(next.stops[0].order))
   assertEquals(p.stops.drop(1),next.stops.drop(1));assertEquals(p.geometry,next.geometry);assertEquals(p.stops[0].order!!.originalMessage,next.stops[0].order!!.originalMessage)
   assertEquals(next,PlanJson.decode(PlanJson.encode(next)))
  }

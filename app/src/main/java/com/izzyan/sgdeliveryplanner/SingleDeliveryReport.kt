@@ -23,7 +23,8 @@ fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String 
     appendLine("Phone : ${displayCustomerPhone(stop.order?.phoneNumber)}")
     appendLine("Address : ${customerAddress(stop)}")
     appendLine("Parcel Price : ${orderPrice(stop.order)}")
-    sellerPaymentLabel(stop.order)?.let{appendLine(it)}
+    if(sellerConfirmedPaid(stop.order))appendLine("Payment confirmed by seller; no collection.")
+    else sellerPaymentLabel(stop.order)?.let{appendLine(it)}
     sellerOutstandingLabel(stop.order)?.let{appendLine(it)}
     if(sellerPaymentChangedAfterDelivery(stop.order))appendLine("Payment changed after delivery; reconcile collection.")
     if(stop.order?.sellerPayment!=null)appendLine("Seller payment as last synced")

@@ -36,10 +36,12 @@ class SellerPaymentLive922Test {
    assertTrue(worker.dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(packet).toByteArray()))
    assertTrue(sellerConfirmedPaid(vm.repo.decode(vm.repo.dao.route(route.id)!!).stops[0].order))
   }
-  ui.waitUntil(20000){ui.onAllNodesWithText("PAID · NO COLLECTION").fetchSemanticsNodes().isNotEmpty()}
-  ui.onNodeWithText("PAID · NO COLLECTION").assertExists()
-  ui.onNodeWithText("PAID",useUnmergedTree=true).assertExists()
+  ui.waitUntil(20000){ui.onAllNodesWithContentDescription("PayNow",useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithContentDescription("PayNow",useUnmergedTree=true).assertExists()
+  ui.onNodeWithText("PAID · NO COLLECTION").assertDoesNotExist()
+  ui.onNodeWithText("PAID",useUnmergedTree=true).assertDoesNotExist()
+  ui.onNodeWithText("COD TO COLLECT: S$55.00").assertDoesNotExist()
+  ui.onNodeWithText("PAYMENT PENDING").assertDoesNotExist()
   ui.runOnIdle{
    assertEquals(route.id,vm.route!!.id);assertEquals(route.stops[1],vm.route!!.stops[1])
    assertEquals(route.geometry,vm.route!!.geometry)
@@ -53,6 +55,7 @@ class SellerPaymentLive922Test {
   ui.onNodeWithText("PAYMENT PENDING").assertExists()
   ui.onNodeWithText("Outstanding: S$52.00").assertExists()
   ui.onNodeWithText("PAID",useUnmergedTree=true).assertDoesNotExist()
+  ui.onNodeWithContentDescription("PayNow",useUnmergedTree=true).assertExists()
   ui.runOnIdle{assertEquals(route.stops[1],vm.route!!.stops[1])}
  }
 }

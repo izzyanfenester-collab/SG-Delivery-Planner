@@ -48,7 +48,8 @@ internal fun sellerOutstanding(order:CustomerOrder):Long=order.sellerPayment?.le
 internal fun sellerPaymentLabel(order:CustomerOrder?):String?{
  if(order?.sellerAwb==null)return null
  return when{
-  sellerConfirmedPaid(order)->"PAID · NO COLLECTION"
+  sellerConfirmedPaid(order)&&effectivePayment(order)=="PAYNOW"->null
+  sellerConfirmedPaid(order)->"NO COLLECTION"
   effectivePayment(order)=="PAYNOW"->"PAYMENT PENDING"
   effectivePayment(order)=="COD"->"COD TO COLLECT: S$"+BigDecimal.valueOf(sellerOutstanding(order),2).toPlainString()
   effectivePayment(order)=="PAYLATER"->"PAYLATER · seller collection pending"
