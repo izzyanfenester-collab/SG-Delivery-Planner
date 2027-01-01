@@ -7,7 +7,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -315,17 +315,24 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     init {
         // Room invalidation covers the background worker as well as foreground polling.
         viewModelScope.launch {
-            combine(history,snapshotFlow{route?.id to reportPreview?.id}){records,_->records}.collect { records ->
-                route?.let { current ->
-                    records.firstOrNull{it.id==current.id}?.let { record ->
-                        val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
-                        if(merged!=current)route=merged
+            // A normal independently optimized route has no cloud payment overlay.
+            // Avoid activating the database invalidation service until a seller route
+            // or seller report is actually selected, and unsubscribe when leaving it.
+            snapshotFlow{
+                route?.takeIf{it.sellerBatchId!=null}?.id to reportPreview?.takeIf{it.sellerBatchId!=null}?.id
+            }.collectLatest{(active,preview)->
+                if(active!=null||preview!=null)history.collect { records ->
+                    route?.takeIf{it.id==active}?.let { current ->
+                        records.firstOrNull{it.id==current.id}?.let { record ->
+                            val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
+                            if(merged!=current)route=merged
+                        }
                     }
+                    reportPreview?.takeIf{it.id==preview}?.let{current->records.firstOrNull{it.id==current.id}?.let{record->
+                        val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
+                        if(merged!=current)reportPreview=merged
+                    }}
                 }
-                reportPreview?.let{current->records.firstOrNull{it.id==current.id}?.let{record->
-                    val merged=mergeSellerPayments(current,repo.decode(record),freeze=false)
-                    if(merged!=current)reportPreview=merged
-                }}
             }
         }
         viewModelScope.launch {
