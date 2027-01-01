@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:theme="@style/AppTheme" android:label="SG Delivery Admin V1.2 TESTING" android:icon="@drawable/admin_icon" android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false">
+    <application android:theme="@style/AppTheme" android:label="SG Delivery Admin" android:icon="@drawable/admin_icon" android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

@@ -2,5 +2,6 @@
     <application>
         <activity android:name=".SellerPolicyProbe" android:exported="true" />
         <activity android:name=".RunnerGestureProbe" android:exported="true" />
+        <activity android:name=".SellerUiProbe" android:exported="true" />
     </application>
 </manifest>

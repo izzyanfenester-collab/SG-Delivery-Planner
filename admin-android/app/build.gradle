@@ -3,11 +3,11 @@ android {
     namespace 'com.izzyan.sgdeliveryadmin'
     compileSdk 36
     defaultConfig {
-        applicationId 'com.izzyan.sgdeliveryadmin.sellers.testing'
+        applicationId 'com.izzyan.sgdeliveryadmin.testing'
         minSdk 26
         targetSdk 36
-        versionCode 4
-        versionName '1.2.0 TESTING'
+        versionCode 5
+        versionName '1.2.0'
     }
     buildTypes {
         debug { applicationIdSuffix '.uitest' }

@@ -73,7 +73,7 @@ public final class MainActivity extends Activity {
     private void showLocked(){
         unlocked=false;session++;authUntil=0;busy=false;sellerClient=null;
         if(activeDialog!=null){activeDialog.dismiss();activeDialog=null;}
-        frame("V1.2 TESTING • Administrator only");
+        frame("V1.2 Official • Administrator only");
         LinearLayout c=card();add(c,text("Device security",20,white,true),0);
         add(c,text("Unlock using your Android screen lock. Your admin key never leaves this phone.",15,muted,false),8);
         KeyguardManager kg=getSystemService(KeyguardManager.class);
@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
     }
     private void showHome(){
         if(!validSession()){showLocked();return;}
-        frame("V1.2 TESTING • Administrator only");
+        frame("V1.2 Official • Administrator only");
         status.setText("Phone unlocked • 4-minute session");
         LinearLayout c=card();add(c,text("Runner activation",20,white,true),0);
         add(c,text("Create a single-use code valid for 15 minutes.",14,muted,false),6);
@@ -169,7 +169,7 @@ public final class MainActivity extends Activity {
                 if(e instanceof SellerAdminClient.ApiError){
                     SellerAdminClient.ApiError a=(SellerAdminClient.ApiError)e;
                     if("SELLER_EXISTS".equals(a.code)||"EMAIL_ALREADY_REGISTERED".equals(a.code))status.setText("That email already exists. No seller access was changed.");
-                    else if("TEST_EMAIL_DISABLED".equals(a.code))status.setText("TESTING uses reserved demo email addresses. No reset email sent.");
+                    else if("INVALID_SELLER".equals(a.code))status.setText("Use a valid seller name and email. No reserved demo or admin address.");
                     else if("PENDING_SETUP".equals(a.code))status.setText("Resume the unfinished seller setup first.");
                     else if(a.status==403||a.status==401)status.setText("Admin authorization was rejected. Check the dedicated admin login.");
                     else if(a.status==429)status.setText("Free service quota reached. Retry later.");
@@ -191,14 +191,14 @@ public final class MainActivity extends Activity {
         e.setPadding(dp(12),dp(8),dp(12),dp(8));e.setBackground(bg(Color.rgb(29,49,72),10));return e;
     }
     private void showSellerAdminConnect(){
-        frame("Manage Sellers • TESTING");
+        frame("Manage Sellers");
         status.setText("Dedicated admin login • Spark RM0");
         LinearLayout c=card();add(c,text("Connect seller administration",20,white,true),0);
         add(c,text("Sign in once after unlocking the phone. Your runner activation credentials are unchanged. Only the authorized seller administrator can access this list.",14,muted,false),8);
-        EditText email=field("Admin email",false);email.setText("admin-testing@sgdelivery.example");email.setEnabled(false);
+        EditText email=field("Admin email",false);
         add(c,email,12);EditText password=field("Admin password",true);add(c,password,8);
         button(c,"Connect",true,()->{
-            String p=password.getText().toString(),mail=email.getText().toString();if(p.isEmpty()){password.setError("Enter admin password");return;}
+            String p=password.getText().toString(),mail=SellerAdminClient.normalizeEmail(email.getText().toString());if(!SellerAdminClient.isDedicatedAdmin(mail)){email.setError("Enter the dedicated admin email");return;}if(p.isEmpty()){password.setError("Enter admin password");return;}
             password.setText("");
             sellerRequest(client->{client.connect(mail,p);return new JSONObject().put("rows",client.sellers()).put("pending",client.pending());},
                 r->showSellers(r.getJSONArray("rows"),r.getBoolean("pending")));
@@ -206,8 +206,8 @@ public final class MainActivity extends Activity {
         add(body,c,14);button(body,"Back to dashboard",false,this::showHome);
     }
     private void showSellers(JSONArray rows,boolean pending)throws Exception{
-        frame("Manage Sellers • TESTING");status.setText(rows.length()+" seller account(s) • Spark RM0");
-        add(body,text("DEMO ONLY: use @sgdelivery.example addresses. Do not import real customer orders in this version.",14,gold,true),8);
+        frame("Manage Sellers");status.setText(rows.length()+" seller account(s) • Spark RM0");
+        add(body,text("Each seller must use their own email and separate account. Cloud access may be revoked without deleting local data.",14,gold,true),8);
         if(pending){button(body,"Resume unfinished seller setup",true,this::resumeSeller);}
         else button(body,"Add Seller · Generate Password",true,this::addSellerDialog);
         button(body,"Refresh sellers",false,this::manageSellers);
@@ -219,18 +219,18 @@ public final class MainActivity extends Activity {
             button(c,active?"Revoke seller access":"Restore seller access",false,()->confirmSellerAccess(uid,rev,name,!active));
             button(c,"Reset password",false,()->confirmSellerReset(mail,name));add(body,c,12);
         }
-        if(rows.length()==0)add(body,text("No sellers yet. Create an independent demo account to get started.",15,muted,false),14);
+        if(rows.length()==0)add(body,text("No sellers yet. Create an independent seller account to get started.",15,muted,false),14);
         button(body,"Back to dashboard",false,this::showHome);
     }
     private void addSellerDialog(){
         LinearLayout c=card();EditText name=field("Seller / company name",false);name.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        add(c,name,0);EditText email=field("seller1@sgdelivery.example",false);add(c,email,8);
+        add(c,name,0);EditText email=field("Seller email address",false);add(c,email,8);
         add(c,text("A strong password will be generated. The account will have its own private seller workspace.",14,muted,false),8);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Add seller account").setView(c).setNegativeButton("Cancel",null).setPositiveButton("Generate Password",null).create();
         activeDialog=d;d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             String label=name.getText().toString().trim(),mail=SellerAdminClient.normalizeEmail(email.getText().toString());
             if(label.isEmpty()||label.length()>80){name.setError("Enter seller name");return;}
-            if(!SellerAdminClient.validEmail(mail)){email.setError("Use a valid demo email ending @sgdelivery.example");return;}
+            if(!SellerAdminClient.validEmail(mail)){email.setError("Use a valid seller email; admin and reserved demo addresses are not allowed.");return;}
             d.dismiss();sellerRequest(client->client.create(label,mail),this::showSellerCredential);
         }));d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
@@ -253,10 +253,7 @@ public final class MainActivity extends Activity {
         activeDialog=d;d.show();d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
     private void confirmSellerReset(String mail,String name){
-        if(SellerAdminClient.TESTING){
-            new AlertDialog.Builder(this).setTitle("Reset password • TESTING").setMessage("In OFFICIAL, a password-reset link is sent to the seller's own verified email on confirmation. No email is sent to this demo address. It does not change their stored orders.")
-                .setPositiveButton("OK",null).show();return;
-        }
+        if(!SellerAdminClient.validEmail(mail)){status.setText("Use a valid seller email. No reset email sent.");return;}
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Send password reset?")
             .setMessage("Send a password reset link to "+mail+" for "+name+"?")
             .setNegativeButton("Cancel",null).setPositiveButton("Send reset email",(x,y)->sellerRequest(client->{client.resetPassword(mail);return new JSONObject();},r->status.setText("Password reset email requested."))).create();

@@ -1,0 +1,129 @@
+name: SG Delivery Private Admin V1.2 Official Candidate
+on:
+  push:
+    branches: [release/private-admin-v1.2-official]
+    paths: ['admin-android/**', '.github/workflows/private-admin-v12-official.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/release/private-admin-v1.2-official'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify no runner or traffic service changes and pinned app continuity
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 40d05b8389341e182318f74272fc383e55d2e3ca HEAD
+          git diff --exit-code 4f6b9f927a6db1ca64b5a57e77378fc4608fa9a3 HEAD -- app traffic909
+          git diff --exit-code 4f6b9f927a6db1ca64b5a57e77378fc4608fa9a3 HEAD -- admin-android/app/src/main/java/com/izzyan/sgdeliveryadmin/AdminClient.java admin-android/app/src/main/java/com/izzyan/sgdeliveryadmin/RunnerCard.java
+          mkdir -p "$RUNNER_TEMP/v11"
+          git archive 4f6b9f927a6db1ca64b5a57e77378fc4608fa9a3 admin-android | tar -x -C "$RUNNER_TEMP/v11"
+          test "$(grep -F "applicationId 'com.izzyan.sgdeliveryadmin.testing'" "$RUNNER_TEMP/v11/admin-android/app/build.gradle")"
+          grep -F 'versionCode 3' "$RUNNER_TEMP/v11/admin-android/app/build.gradle"
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+        with: {packages: platform-tools, log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.13'}
+      - name: Build pinned V1.1 release and Official V1.2 candidate with debug UI fixture
+        run: |
+          gradle -p "$RUNNER_TEMP/v11/admin-android" --no-daemon assembleRelease
+          gradle -p admin-android --no-daemon lintRelease assembleRelease assembleDebug
+      - name: Sign previous and new builds with original Private Admin certificate
+        env:
+          STORE: ${{ secrets.SG911_TEST_STORE_B64 }}
+          PASS: ${{ secrets.SG911_TEST_PASSWORD }}
+          PIN: ${{ secrets.SG911_TEST_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "${PIN,,}" = bb133ac9d9899bb7314421ec37600657a1966df7d23f1a7c86bb1b5d2ee4e8fe
+          trap 'rm -f "$RUNNER_TEMP/admin-test.p12" "$RUNNER_TEMP/admin-aligned.apk"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$RUNNER_TEMP/admin-test.p12"
+          mkdir -p dist
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          apk=dist/SG-Delivery-Private-Admin-V1.2-Official.apk
+          "$bt/zipalign" -f -P 16 4 "$RUNNER_TEMP/v11/admin-android/app/build/outputs/apk/release/app-release-unsigned.apk" "$RUNNER_TEMP/v11-aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/admin-test.p12" --ks-pass env:PASS --ks-key-alias sgtesting --out "$RUNNER_TEMP/admin-v11-release.apk" "$RUNNER_TEMP/v11-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/admin-v11-release.apk" | grep -F "Signer #1 certificate SHA-256 digest: $PIN"
+          "$bt/aapt" dump badging "$RUNNER_TEMP/admin-v11-release.apk" | grep -F "package: name='com.izzyan.sgdeliveryadmin.testing' versionCode='3' versionName='1.1.0'"
+          "$bt/zipalign" -f -P 16 4 admin-android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/admin-aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/admin-test.p12" --ks-pass env:PASS --ks-key-alias sgtesting --out "$apk" "$RUNNER_TEMP/admin-aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > dist/signing-verification.txt
+          grep -F "Signer #1 certificate SHA-256 digest: $PIN" dist/signing-verification.txt
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='com.izzyan.sgdeliveryadmin.testing' versionCode='5' versionName='1.2.0'" dist/badging.txt
+          grep -F "application-label:'SG Delivery Admin'" dist/badging.txt
+          if grep -q application-debuggable dist/badging.txt; then exit 1; fi
+          python3 - <<'PY2'
+          import zipfile, pathlib
+          with zipfile.ZipFile(next(pathlib.Path('dist').glob('*.apk'))) as z:
+              dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+              assert all(v in dex for v in (b'V1.2 Official', b'Manage Sellers', b'Generate Password', b'sellerRegistry', b'Send password reset?', b'Revoke seller access', b'Unrevoke access', b'Delete runner?', b'sg_delivery_private_admin_v1', b'sg-delivery-lta-api.onrender.com'))
+              assert not any(v in dex for v in (b'SellerPolicyProbe', b'RunnerGestureProbe', b'SellerUiProbe', b'testSellerRegistry', b'V1.2 TESTING', b'UPSTASH_REDIS_REST_TOKEN', b'LTA_ACCOUNT_KEY', b'BEGIN PRIVATE KEY'))
+          PY2
+          git rev-parse HEAD > dist/commit.txt
+          (cd dist && sha256sum SG-Delivery-Private-Admin-V1.2-Official.apk > SG-Delivery-Private-Admin-V1.2-Official.apk.sha256)
+          sudo chown "$USER" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: bash -o pipefail -c "python3 admin-android/ci/verify-v12-official.py | tee dist/ui-test.log"
+      - name: Encrypt validated APK for private owner delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          grep -F "PASS native locked admin, original runner controls preserved, separate Manage Sellers login" dist/ui-test.log
+          grep -F "PASS fingerprint survives relaunch of the original Official package" dist/ui-test.log
+          grep -F "PASS Revoke, long press on a child button, long press revoked runner and confirm delete" dist/ui-test.log
+          grep -F "PASS secure seller passwords and production-email checks" dist/ui-test.log
+          grep -F "PASS installed signed V1.1, upgraded in place to V1.2, same Android Keystore fingerprint" dist/ui-test.log
+          grep -F "PASS actual Add Seller password generation dialog opens and cancels" dist/ui-test.log
+          grep -F "PASS actual seller revoke, reset email and restore dialogs require confirmation; cancelled all" dist/ui-test.log
+          cat > "$RUNNER_TEMP/recipient.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEVzCCAr+gAwIBAgIUWaRxjKCwRfOV5bafVAsayZzjeoAwDQYJKoZIhvcNAQEL
+          BQAwOzE5MDcGA1UEAwwwU0cgRGVsaXZlcnkgUHJpdmF0ZSBBZG1pbiBWMS4yIFRF
+          U1RJTkcgVHJhbnNwb3J0MB4XDTI3MDEwMTA2NTc0OFoXDTI3MDExNTA2NTc0OFow
+          OzE5MDcGA1UEAwwwU0cgRGVsaXZlcnkgUHJpdmF0ZSBBZG1pbiBWMS4yIFRFU1RJ
+          TkcgVHJhbnNwb3J0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvd0S
+          yRZo+om4KKblWA3vqEsklKBguIh1BZezYb7vMEieXzJ434rVa6VEz6Vz46FtGsu8
+          3v3UTbIseEaiYJv7OwX6QB2JZwEVKDO2SXzeklkF6a69W7A6upqwDx4wNv2i93wX
+          +tSVKx5H3Q0xqKopOj7ikjOKY1wqKXVD+JGBNJyGBYr5ym47zOxyKs4ptQGBzIUx
+          8ALSnRX/tyseAoTxC4lJo3+HMOn/Z+3UGZb8nq4BL1hvkeEs+OztryvSOOIKnrF3
+          F3EsUOKWu2PSCizRwvk01OJNG8+LCpNXuPMRT4Q3S4Vjd1bQ24RL/jjZ30eFt9dD
+          Q/gVt7quTe4rugE0F2gJ0yTM0Eyrc6kpIxaxIrLI+JTJFLoXWOS15s0PVr/xS2ff
+          JC6MRdcfa9466E8kGHeG47+KARyCnNyQDHlXpcpYPvkcaD+svNjoWY2Ey294eEbM
+          OO1qH2pFTs2Nzye2UUKmDxNE+B3ZheEgY9oI9p02qzB0QnsPs56/wyhYpE2/AgMB
+          AAGjUzBRMB0GA1UdDgQWBBQCzHLRGm7oYVJuA6nisvK4kr2WGDAfBgNVHSMEGDAW
+          gBQCzHLRGm7oYVJuA6nisvK4kr2WGDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3
+          DQEBCwUAA4IBgQBI6HkCwazt7lmRRupT7a9i/H5FnD9UF+J2AxnC2o0GRD3+I7zj
+          HVkOQgJN0bFKC5DSU2+gryzdRwbpSVo+dpr6RfmM8MmmlXdl01KIw5NLM8Li6nLb
+          CuZrAvzdoBtvFikKOu30oliArGR1S9zMCeE0TSKMab4WjrdeMiK9gX0WV+zXU9Um
+          AIF45hIHbMF1Ki/bP/QIzk2+/0eGB5q4t9wAZADvcfazvQBbQWh1ln8bujjo1340
+          wAL9+NU0VZ//H+g/82mbtkaozke3MvvWFf4eytULMCwqyDdp+xiItxHflm+AHeeT
+          jPv5eK/7UaHngstxdkU9c7UGCOACvOa25qLrZWgVpLVD/EFnhbQZ8BntwqqbQl7r
+          jIE7IprV6262ZUCvMhXdgJ43caPKQhENH4l45v4R6VQCjVvyXV4TrRK2QwaY0DDv
+          fipR2qzSbk0+vYCVr4PlMTSyrcE19Djcpf/7jwJdxV6p62U1ab6PciQ3kyeJmTB4
+          8L1Ji+gT4nxD++0=
+          -----END CERTIFICATE-----
+          CERT
+          (cd dist && sha256sum -c *.apk.sha256)
+          tar -C dist -czf - . | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out private-admin-v12-official.cms "$RUNNER_TEMP/recipient.crt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SG-Delivery-Private-Admin-V1.2-Official-Encrypted
+          path: private-admin-v12-official.cms
+          retention-days: 7
+          if-no-files-found: error

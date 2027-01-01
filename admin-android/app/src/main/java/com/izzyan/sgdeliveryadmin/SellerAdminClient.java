@@ -13,9 +13,10 @@ import android.os.SystemClock;
 
 /** Firebase client access only. Firewall/Rules, not this client, grant the administrator role. */
 final class SellerAdminClient {
-    static final boolean TESTING=true;
+    static final boolean TESTING=false;
     static final String PROJECT="sg-delivery-live-sync-testing";
-    static final String REGISTRY="testSellerRegistry";
+    static final String REGISTRY="sellerRegistry";
+    private static final String ADMIN_EMAIL_SHA256="2c9dafe4dd5a1212b97ebd9a8e98733db0817d089051d2d20419743260d7df73";
     static final String API_KEY="AIzaSyDytplf_h5cKLB1ElwKi4jwWRHHkvMeLa4";
     private static final String AUTH="https://identitytoolkit.googleapis.com/v1/accounts:";
     private static final String FIRE="https://firestore.googleapis.com/v1/projects/"+PROJECT+"/databases/(default)/documents";
@@ -28,7 +29,24 @@ final class SellerAdminClient {
     boolean pending(){return state.optJSONObject("pending")!=null;}
     String adminEmail(){return state.optString("email");}
     static String normalizeEmail(String e){return e.trim().toLowerCase(Locale.ROOT);}
-    static boolean validEmail(String e){return e.length()<=180 && (TESTING ? e.matches("[a-z0-9._%+-]+@sgdelivery[.]example") : e.matches("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}"));}
+    static boolean isDedicatedAdmin(String email){
+        try {
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash=md.digest(normalizeEmail(email).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex=new StringBuilder();
+            for(byte b:hash)hex.append(String.format(Locale.ROOT,"%02x", b&255));
+            return ADMIN_EMAIL_SHA256.equals(hex.toString());
+        }catch(Exception e){return false;}
+    }
+    static boolean validEmail(String e){
+        if(e==null)return false;
+        e=normalizeEmail(e);
+        if(e.length()>180||isDedicatedAdmin(e)||e.equals("admin-testing@sgdelivery.example")||
+            !e.matches("[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}"))return false;
+        String domain=e.substring(e.lastIndexOf('@')+1);
+        return !domain.endsWith(".example")&&!domain.endsWith(".invalid")&&!domain.endsWith(".test")&&!domain.endsWith(".localhost")&&
+            !domain.equals("example.com")&&!domain.equals("example.org")&&!domain.equals("example.net");
+    }
     static String generatePassword(){
         String alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
         SecureRandom random=new SecureRandom();StringBuilder p=new StringBuilder("Sg!7");
@@ -82,7 +100,7 @@ final class SellerAdminClient {
     void connect(String email,String password) throws Exception{
         if(connected())throw new ApiError(409,"ALREADY_CONNECTED");
         email=normalizeEmail(email);
-        if(TESTING&&!email.equals("admin-testing@sgdelivery.example"))throw new ApiError(403,"TEST_ACCOUNT_ONLY");
+        if(!isDedicatedAdmin(email))throw new ApiError(403,"ADMIN_ACCOUNT_ONLY");
         JSONObject r=auth("signInWithPassword",new JSONObject().put("email",email).put("password",password).put("returnSecureToken",true));
         // A normal seller account must never be saved as an admin session.
         String id=r.getString("idToken");
@@ -170,7 +188,7 @@ final class SellerAdminClient {
         JSONArray rows=sellers();boolean found=false;
         for(int i=0;i<rows.length();i++)if(email.equals(rows.getJSONObject(i).getString("email")))found=true;
         if(!found)throw new ApiError(404,"SELLER_NOT_FOUND");
-        if(TESTING)throw new ApiError(400,"TEST_EMAIL_DISABLED"); // Reserved example email, no external mail.
+        if(!validEmail(email))throw new ApiError(400,"INVALID_SELLER"); // Never send reset mail to reserved or admin addresses.
         auth("sendOobCode",new JSONObject().put("requestType","PASSWORD_RESET").put("email",email));
     }
 }

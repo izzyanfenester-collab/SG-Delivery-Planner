@@ -1,13 +1,13 @@
-# SG Delivery Private Admin V1.1 Official
+# SG Delivery Private Admin V1.2 Official
 
 ## Updating an authorised phone
 
-Open the signed Private Admin V1.1 Official APK and choose **Update**. Keep the existing
+Open the signed Private Admin V1.2 Official APK and choose **Update**. Keep the existing
 installation and app data. Unlock the panel with the phone screen lock. Runner Build #912
 is a separate application and requires no update. Distribute the Admin APK privately.
 Never attach it to the runner release feed.
 
-V1.1 Official (version code 3) keeps the installed Android application ID
+V1.2 Official (version code 5) keeps the installed Android application ID
 `com.izzyan.sgdeliveryadmin.testing`, the original persistent SG911 signing certificate
 and the Android Keystore alias. The historical suffix preserves the existing installation.
 The signing key is also used by runner TESTING. It is separate from the runner Official key
@@ -49,3 +49,11 @@ and revision. For a legacy device the server keeps only a denial marker to preve
 via TRAFFIC_ALLOWED_KEYS. A valid unused code can enrol a removed phone again. Existing delivery,
 history and payment data on runner phones is untouched. A new request checks the current state.
 An open #912 app checks registration about every two minutes while connected and traffic is enabled.
+
+## Manage Sellers in V1.2
+Unlock as before. Open **Manage Sellers**, connect once with your dedicated seller admin login.
+Every seller has their own account using their own real email. Add Seller generates an initial
+secure password for private delivery; save it before pressing Done. The cloud registry contains
+no password or customer delivery data. A confirmed password reset sends a link to the selected
+seller’s email. Revoke/Restore changes only that seller’s cloud access, not device registration,
+local order history, or customer data. The original runner controls are unchanged.

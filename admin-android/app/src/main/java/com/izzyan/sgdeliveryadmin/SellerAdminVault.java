@@ -19,8 +19,8 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Dedicated, screen-lock protected encrypted setup state. No admin password stored. */
 final class SellerAdminVault {
     private final AtomicFile file;
-    private static final String ALIAS="sg_seller_admin_v12_testing";
-    SellerAdminVault(Context c){file=new AtomicFile(new File(c.getNoBackupFilesDir(),"seller-admin-v12"));}
+    private static final String ALIAS="sg_seller_admin_v12_official";
+    SellerAdminVault(Context c){file=new AtomicFile(new File(c.getNoBackupFilesDir(),"seller-admin-v12-official"));}
     private SecretKey key() throws Exception {
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         if(!ks.containsAlias(ALIAS)){
