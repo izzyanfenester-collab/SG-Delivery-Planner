@@ -105,6 +105,10 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
    for(p in c.list(s.seller,s.cursor)){
     if(p.published==s.cursor&&p.id in s.seen)continue
     require(p.kind=="route")
+    if(p.purged){
+     if(p.published!=s.cursor){s.cursor=p.published;s.seen.clear()}
+     s.seen.add(p.id);storage.save(s);continue
+    }
     val x=readSellerRoute(c.fetch(s.seller,p))
     require(x.route.batchId==p.batch){"Route batch does not match"}
     val routeId="seller-"+x.route.batchId
@@ -121,6 +125,8 @@ internal class RunnerLiveService(private val context:Context,private val repo:Re
      require(repo.decode(saved).sellerRouteSha==x.digest){"Conflicting route already saved"}
      newIds.add(routeId)
     }
+    // ACK only after the exact route is confirmed in Room. Retry after interrupted ACK.
+    c.acknowledgeRoute(s.seller,p)
     if(p.published!=s.cursor){s.cursor=p.published;s.seen.clear()}
     s.seen.add(p.id);s.routes[routeId]=x.digest;storage.save(s)
    }

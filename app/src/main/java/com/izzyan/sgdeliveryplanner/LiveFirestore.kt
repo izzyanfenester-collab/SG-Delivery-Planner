@@ -26,7 +26,7 @@ internal fun parseLivePair(code:String):LivePair {
  return LivePair(LiveProject(j.getString("project"),j.getString("apiKey")),invite)
 }
 internal data class LiveAuth(val uid:String,val refresh:String,val token:String="",val until:Long=0)
-internal data class LivePacket(val id:String,val kind:String,val batch:String,val published:String,val size:Int,val parts:Int)
+internal data class LivePacket(val id:String,val kind:String,val batch:String,val published:String,val size:Int,val parts:Int,val purged:Boolean=false)
 internal class LiveHttpException(val code:Int):Exception("Cloud sync request failed ($code)")
 internal fun liveField(type:String,value:Any)=JSONObject().put(type,value)
 internal fun liveFields(vararg pairs:Pair<String,JSONObject>)=JSONObject().apply{pairs.forEach{put(it.first,it.second)}}
@@ -96,7 +96,7 @@ internal class LiveFirestore(
  }
  private fun packet(d:JSONObject):LivePacket{
   val f=d.getJSONObject("fields")
-  val p=LivePacket(f.fieldText("sha","stringValue"),f.fieldText("kind","stringValue"),f.fieldText("batch","stringValue"),f.fieldText("published","timestampValue"),f.fieldText("size","integerValue").toInt(),f.fieldText("parts","integerValue").toInt())
+  val p=LivePacket(f.fieldText("sha","stringValue"),f.fieldText("kind","stringValue"),f.fieldText("batch","stringValue"),f.fieldText("published","timestampValue"),f.fieldText("size","integerValue").toInt(),f.fieldText("parts","integerValue").toInt(),f.optJSONObject("purged")?.optBoolean("booleanValue",false)?:false)
   require(liveSha.matches(p.id)&&d.getString("name").endsWith("/"+p.id)&&liveId.matches(p.batch)&&p.size in 1..LIVE_MAX&&p.parts==(p.size+LIVE_CHUNK-1)/LIVE_CHUNK)
   Instant.parse(p.published);return p
  }
@@ -107,6 +107,10 @@ internal class LiveFirestore(
   if(since.isNotEmpty()){Instant.parse(since);q.put("where",JSONObject().put("fieldFilter",JSONObject().put("field",JSONObject().put("fieldPath","published")).put("op","GREATER_THAN_OR_EQUAL").put("value",liveTime(since))))}
   val list=JSONArray(fs("POST","/$parent:runQuery",JSONObject().put("structuredQuery",q)))
   return (0 until list.length()).mapNotNull{list.getJSONObject(it).optJSONObject("document")?.let(::packet)}
+ }
+ fun acknowledgeRoute(seller:String,p:LivePacket){
+  val path=folder(seller,"toRunner")+"/"+p.id
+  fs("PATCH","/$path?updateMask.fieldPaths=runnerReceived",JSONObject().put("fields",liveFields("runnerReceived" to liveBoolean(true))))
  }
  fun fetch(seller:String,p:LivePacket):ByteArray{
   require(p.kind=="route"&&p.size in 1..LIVE_MAX&&p.parts==(p.size+LIVE_CHUNK-1)/LIVE_CHUNK&&liveSha.matches(p.id))

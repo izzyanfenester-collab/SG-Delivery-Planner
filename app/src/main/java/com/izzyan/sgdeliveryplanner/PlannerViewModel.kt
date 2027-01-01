@@ -22,9 +22,11 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
     internal var liveBusy by mutableStateOf(false)
         private set
     private var livePollJob:kotlinx.coroutines.Job?=null
+    private var liveFailureCount=0
+    private var liveRetryAt=0L
     private fun startLivePolling(){
         if(livePollJob?.isActive==true)return
-        livePollJob=viewModelScope.launch{while(livePaired){syncLive();kotlinx.coroutines.delay(25000)}}
+        livePollJob=viewModelScope.launch{while(livePaired){syncLive();kotlinx.coroutines.delay(if(activeRoute!=null)25_000L else 60_000L)}}
     }
     internal fun pairLive(code:String){
         if(liveBusy)return
@@ -38,11 +40,11 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
         }
     }
     internal fun syncLive(){
-        if(liveBusy||!livePaired)return
+        if(liveBusy||!livePaired||android.os.SystemClock.elapsedRealtime()<liveRetryAt)return
         liveBusy=true
         viewModelScope.launch{
             try{
-                val ids=liveService.sync()
+                val ids=liveService.sync();liveFailureCount=0;liveRetryAt=0L
                 if(ids.isNotEmpty())notice="New seller route received · exact AWB sequence"
                 // A background worker may have persisted this route before the app opens.
                 // Never displace another active delivery or interrupt a report.
@@ -56,7 +58,7 @@ class PlannerViewModel @JvmOverloads constructor(app: Application, private val e
                     }
                 }
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){/* Status and progress stay stored for later retry. */}
+            catch(_:Exception){liveFailureCount=(liveFailureCount+1).coerceAtMost(5);liveRetryAt=android.os.SystemClock.elapsedRealtime()+30_000L*(1L shl liveFailureCount) /* Durable progress remains for retry. */}
             finally{liveStatus=liveService.stateNotice();liveBusy=false}
         }
     }
