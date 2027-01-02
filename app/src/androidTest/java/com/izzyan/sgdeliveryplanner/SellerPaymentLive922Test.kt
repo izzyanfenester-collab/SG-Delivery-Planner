@@ -23,7 +23,7 @@ class SellerPaymentLive922Test {
   val place=Place("460011",1.323,103.935,"11","TEST ONLY","Block 11, Singapore 460011")
   val baseline=schedule(listOf(place,place),List(3){Leg(1.0,120.0,0.0)},LocalDateTime.parse("2027-01-01T10:00:00"),8,"Normal",emptyList())
   val route=baseline.copy(sellerBatchId="B-QA922",sellerRouteSha="a".repeat(64),sellerWorkspace="sellerQA",stops=baseline.stops.mapIndexed{i,s->
-   s.copy(orderId="QA-${i+1}",order=CustomerOrder(orderId="QA-${i+1}",postalCode=place.postal,customerName="TEST ONLY ${i+1}",parcelPrice=BigDecimal("55.00"),paymentStatus="COD",sellerAwb="S27010100${i+1}",sellerSequence=i+1))
+   s.copy(orderId="QA-${i+1}",order=CustomerOrder(orderId="QA-${i+1}",postalCode=place.postal,customerName="TEST ONLY ${i+1}",phoneNumber=if(i==0) "+6580000001" else null,originalMessage="ORDER TEST ONLY\nName: TEST ONLY ${i+1}\nTotal: $55 (COD)",parcelPrice=BigDecimal("55.00"),paymentStatus="COD",sellerAwb="S27010100${i+1}",sellerSequence=i+1))
   })
   runBlocking{vm.repo.save(route)}
   ui.runOnIdle{vm.route=route;vm.screen="Delivery"}
@@ -68,6 +68,23 @@ class SellerPaymentLive922Test {
   runBlocking{assertTrue(Repository(app).dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(correction).toByteArray()))}
   ui.waitUntil(20000){vm.route?.stops?.firstOrNull()?.order?.let{sellerOutstanding(it)==5200L&&!sellerConfirmedPaid(it)}==true}
   assertBothPages("PayNow")
+  // Click the exact entry point on both screens. Emulator has no WhatsApp installed;
+  // verify the fallback chooser and the editable intent URI, never send a real message.
+  for(page in listOf("Route","Delivery")){
+   ui.runOnIdle{vm.screen=page}
+   ui.waitUntil(20000){ui.onAllNodesWithText("Send message").fetchSemanticsNodes().isNotEmpty()}
+   ui.onNodeWithText("Send message").performClick()
+   ui.onNodeWithText("Choose WhatsApp").assertExists()
+   val latest=vm.route!!.stops.first()
+   val draft=deliveryWhatsAppMessageDraft(latest)!!
+   assertTrue(draft.contains("💰 *Payment method: PayNow*"))
+   assertFalse(draft.contains("payment pending",ignoreCase=true))
+   assertFalse(draft.contains("verify with seller",ignoreCase=true))
+   for(choice in WhatsAppChoice.entries){
+    assertEquals(draft,customerWhatsAppIntent(latest.order!!.phoneNumber!!,choice,draft).data!!.getQueryParameter("text"))
+   }
+   ui.onNodeWithText("Cancel").performClick()
+  }
   val corrected=runBlocking{vm.repo.decode(vm.repo.dao.route(route.id)!!)}
   assertEquals(5200L,sellerOutstanding(corrected.stops[0].order!!))
   assertFalse(sellerConfirmedPaid(corrected.stops[0].order))

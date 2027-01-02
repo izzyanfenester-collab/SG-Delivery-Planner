@@ -99,7 +99,13 @@ fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): 
             appendLine("Hi! Your parcel is out for delivery today.")
             if (method == "PAYNOW") {
                 appendLine()
-                appendLine(if (sellerConfirmedPaid(order)) (if(effectivePayment(order)=="PAYNOW") "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment: Paid (No payment needed)*") else if (order.sellerAwb!=null) "💰 *Payment method: PayNow · payment pending (verify with seller)*" else if (payNowConfirmed) "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment method: PayNow*")
+                // Restore the original customer-facing PayNow wording. The seller's
+                // pending/unconfirmed state is not a claim of payment or an instruction to collect cash.
+                appendLine(when {
+                    sellerConfirmedPaid(order) -> if (effectivePayment(order) == "PAYNOW") "💰 *Payment: Paid via PayNow (No payment needed)*" else "💰 *Payment: Paid (No payment needed)*"
+                    order.sellerAwb == null && payNowConfirmed -> "💰 *Payment: Paid via PayNow (No payment needed)*"
+                    else -> "💰 *Payment method: PayNow*"
+                })
             }
             eta?.let { appendLine("⏰ *ETA: $it*") }
             appendLine()

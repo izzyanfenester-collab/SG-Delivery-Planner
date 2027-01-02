@@ -77,7 +77,7 @@ internal class TrafficClient909(private val productionAllowed:Boolean=true) {
     private var url=""
     private var until=0L
     @Synchronized private fun server():String {
-        require(productionAllowed){"Production live traffic is disabled in B923 TESTING."}
+        require(productionAllowed){"Production live traffic is disabled in B924 TESTING."}
         val now=System.currentTimeMillis()
         if(now>=until) {
             until=now+60000
@@ -220,7 +220,7 @@ internal class LiveTraffic909(context:Context) {
     var warning by mutableStateOf<String?>(null)
     val blocked get()=enabled && !outside && impact?.blocked==true
     var device by mutableStateOf("")
-    val registration=Registration911(prefs,client).apply{if(testing){state="testing";message="Production registration and live traffic disabled in B923 TESTING only."}}
+    val registration=Registration911(prefs,client).apply{if(testing){state="testing";message="Production registration and live traffic disabled in B924 TESTING only."}}
     val visible get()=!testing && registration.state !in listOf("required","revoked") && enabled && !outside && fixAvailable
     val ready get()=visible && connected && covered && speeds.valid(now) && incidents.valid(now)
     val displayNetwork get()=if(visible && fresh909(speeds.time,now,900000)) speeds.data else null

@@ -138,4 +138,42 @@ class DeliveryWhatsAppDraftTest {
         assertNull(deliveryWhatsAppMessageDraft(stop(price=null,raw=raw)))
         assertNull(deliveryWhatsAppMessageDraft(stop(raw=null)))
     }
+
+    @Test fun sellerImportedPayNowUsesOriginalCustomerWordingWithoutInventingConfirmation() {
+        val raw = original.replace("(COD)", "(PAYNOW)")
+        val legacy = stop("PAYNOW", raw=raw)
+        val imported = legacy.copy(order=legacy.order!!.copy(sellerAwb="S270102001", sellerSequence=1))
+        val neutral = deliveryWhatsAppMessageDraft(legacy)
+        assertEquals(neutral, deliveryWhatsAppMessageDraft(imported))
+        // A local draft flag cannot override an unconfirmed seller record.
+        assertEquals(neutral, deliveryWhatsAppMessageDraft(imported, true))
+        assertFalse(neutral!!.contains("payment pending", ignoreCase=true))
+        assertFalse(neutral.contains("verify with seller", ignoreCase=true))
+        assertFalse(neutral.contains("exact cash"))
+        assertFalse(neutral.contains("Paid via PayNow"))
+    }
+
+    @Test fun sellerLiveUpdatesRetainVerifiedPriorWordingAndDispatchSnapshot() {
+        val cod = stop()
+        val imported = cod.order!!.copy(sellerAwb="S270102001", sellerSequence=1)
+        val pending = SellerPaymentState("PAYNOW", 6800, 0, false, "2027-01-02T01:00:00Z")
+        val changed = cod.copy(order=imported.copy(sellerPayment=pending))
+        val neutral = deliveryWhatsAppMessageDraft(changed)!!
+        assertTrue(neutral.contains("💰 *Payment method: PayNow*"))
+        assertFalse(neutral.contains("payment pending", ignoreCase=true))
+        assertFalse(neutral.contains("verify with seller", ignoreCase=true))
+        assertFalse(neutral.contains("COD Amount"))
+        assertFalse(neutral.contains("Paid via PayNow"))
+        assertTrue(neutral.contains("Original Order Details (dispatch snapshot; follow payment information above):"))
+        assertTrue(neutral.contains(original))
+        val paid = changed.copy(order=changed.order!!.copy(sellerPayment=pending.copy(receivedCents=6800,confirmed=true)))
+        val confirmed = deliveryWhatsAppMessageDraft(paid)!!
+        assertEquals(neutral.replace("Payment method: PayNow","Payment: Paid via PayNow (No payment needed)"), confirmed)
+        val corrected = paid.copy(order=paid.order!!.copy(sellerPayment=pending.copy(receivedCents=3000,confirmed=false)))
+        assertEquals(neutral,deliveryWhatsAppMessageDraft(corrected))
+        assertEquals(neutral,deliveryWhatsAppMessageDraft(corrected,true))
+        val partialCod = cod.copy(order=imported.copy(sellerPayment=pending.copy(payment="COD",receivedCents=3000)))
+        assertTrue(deliveryWhatsAppMessageDraft(partialCod)!!.contains("COD Amount: S$38.00"))
+        assertTrue(deliveryWhatsAppMessageDraft(partialCod)!!.contains("exact cash ready"))
+    }
 }
