@@ -44,7 +44,7 @@ private val reportDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.
 private val reportTimeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 
 /** One set of values drives the preview, clipboard and shared report. */
-private fun summaryReportFields(plan: Plan, includeSellerPaymentDetails:Boolean=true): List<Pair<String, String>> {
+private fun summaryReportFields(plan: Plan, includeSellerPaymentDetails:Boolean=false): List<Pair<String, String>> {
     val summary = deliverySummary(plan)
     val start = LocalDateTime.parse(summary.start)
     fun reportTime(value: String): String {
@@ -78,8 +78,10 @@ private fun summaryReportFields(plan: Plan, includeSellerPaymentDetails:Boolean=
     }else emptyList()
 }
 
-fun buildSummaryReport(plan: Plan): String = buildSummaryReport(plan,true)
+// The original customer/runner-facing summary ends at Remark on every surface.
+fun buildSummaryReport(plan: Plan): String = buildSummaryReport(plan,false)
 
+/** The extended form is retained only to recognize summaries previously synced by older builds. */
 internal fun buildSummaryReport(plan: Plan,includeSellerPaymentDetails:Boolean):String=buildString {
     append("Delivery Report Summary")
     summaryReportFields(plan,includeSellerPaymentDetails).forEach { (label, value) ->

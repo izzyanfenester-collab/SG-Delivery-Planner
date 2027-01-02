@@ -132,5 +132,15 @@ class SellerPaymentLive922Test {
   ui.onNodeWithText("PAID",useUnmergedTree=true).assertDoesNotExist()
   ui.onNodeWithContentDescription("PayNow",useUnmergedTree=true).assertExists()
   ui.runOnIdle{assertEquals(route.stops[1],vm.route!!.stops[1])}
+  // Summary preview of a seller route must have precisely the old visible fields.
+  val finished=corrected.copy(stops=corrected.stops.map{it.copy(status="DELIVERED",completedAt="2027-01-01T11:00:00")},
+   current=corrected.stops.size,reviewedFinishedAt="2027-01-01T11:00:00",summarySavedAt="2027-01-01T11:00:00",cashOnHand="55",remark="Synthetic summary")
+  ui.runOnIdle{vm.reportPreview=finished}
+  ui.waitUntil(20000){ui.onAllNodesWithText("Delivery Report Summary").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("Remark: Synthetic summary").assertExists()
+  for(text in listOf("Runner COD (expected)","Runner PayNow (legacy estimate)","Seller receipts at delivery","Payment note:")){
+   ui.onNodeWithText(text,substring=true).assertDoesNotExist()
+  }
+  ui.onNodeWithText("Close").performClick()
  }
 }

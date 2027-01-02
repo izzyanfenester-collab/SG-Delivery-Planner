@@ -182,6 +182,42 @@ Remark: Fuel receipt retained""",
         assertTrue(buildSummaryReport(original).contains("Tax: SGD 15.00 (RM 53.85)"))
     }
 
+    @Test fun sellerSummaryMatchesLegacyTextAndPngWithStructuredPaymentsPreserved() {
+        val app=ApplicationProvider.getApplicationContext<Application>()
+        val manual=route().copy(cashOnHand="210",tax="13.88",exchangeRate="3.61",
+            remark="Sample PayNow: SGD 325\nSample PayLater: SGD 60")
+        val withSeller=manual.copy(sellerBatchId="B-QA927",sellerRouteSha="a".repeat(64),
+            stops=manual.stops.mapIndexed { i, stop ->
+                val order=CustomerOrder(orderId="QA-$i",postalCode=stop.place.postal,
+                    customerName="Synthetic",parcelPrice=java.math.BigDecimal("55.00"),
+                    paymentStatus="COD",sellerAwb="S27010200${i+1}",sellerSequence=i+1,
+                    sellerPayment=SellerPaymentState("PAYNOW",5500,5500,true,"2027-01-02T01:00:00Z"))
+                stop.copy(orderId=order.orderId,order=order)
+            })
+        val before=PlanJson.encode(withSeller)
+        val expected=buildSummaryReport(manual)
+        assertEquals(expected,buildSummaryReport(withSeller))
+        assertEquals(16,expected.lines().size)
+        assertTrue(expected.endsWith("Remark: Sample PayNow: SGD 325\nSample PayLater: SGD 60"))
+        val extra=buildSummaryReport(withSeller,true)
+        assertTrue(extra.contains("Seller receipts at delivery"))
+        assertTrue(extra.contains("Payment note:"))
+        val old=generateSummaryReportImage(app,manual)
+        val restored=PlanJson.decode(before)
+        val compact=generateSummaryReportImage(app,restored)
+        assertArrayEquals("The seller-injected fields must not affect a single rendered pixel",old.readBytes(),compact.readBytes())
+        val shared=summaryReportShareIntent(app,restored)
+        val uri=requireNotNull(shared.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+        assertArrayEquals(compact.readBytes(),app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+        copySummaryReport(app,restored)
+        val clip=app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(expected,clip.primaryClip!!.getItemAt(0).coerceToText(app).toString())
+        assertEquals(before,PlanJson.encode(withSeller))
+        val output=java.io.File("build/reports/b927-summary-format.png")
+        output.parentFile!!.mkdirs()
+        compact.copyTo(output,overwrite=true)
+    }
+
     private fun route(): Plan {
         val plan = schedule(
             (1..4).map { index -> Place("00500$index", 1.35, 103.8, "$index", "Example area", "$index Example Road") },

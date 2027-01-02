@@ -99,7 +99,7 @@ class SellerPaymentSyncTest {
   assertEquals(corrected,applySellerPayment(corrected,"sellerA",confirm))
  }
  @Test fun testPackageCannotPairWithProductionProject(){
-  for(pkg in listOf("com.izzyan.sgdeliveryplanner.testing.b922","com.izzyan.sgdeliveryplanner.testing.b923","com.izzyan.sgdeliveryplanner.testing.b924","com.izzyan.sgdeliveryplanner.testing.b925","com.izzyan.sgdeliveryplanner.testing.b926")){
+  for(pkg in listOf("com.izzyan.sgdeliveryplanner.testing.b922","com.izzyan.sgdeliveryplanner.testing.b923","com.izzyan.sgdeliveryplanner.testing.b924","com.izzyan.sgdeliveryplanner.testing.b925","com.izzyan.sgdeliveryplanner.testing.b926","com.izzyan.sgdeliveryplanner.testing.b927")){
    requireRunnerPaymentProject(pkg,RUNNER_PAYMENT_STAGING_PROJECT)
    assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
   }
@@ -123,8 +123,33 @@ class SellerPaymentSyncTest {
    val json=com.google.gson.JsonParser.parseString(raw.toString(Charsets.UTF_8)).asJsonObject
    assertEquals(setOf("batchId","routeSha256","at","delivered","onHold","pending","total","codCents","payNowCents","payLaterCents","cashOnHand","remark","report"),json.keySet())
    assertFalse(x.report.contains("Seller receipts at delivery"))
-   assertTrue(buildSummaryReport(done).contains("Seller receipts at delivery"))
+   assertEquals(x.report,buildSummaryReport(done))
+   assertFalse(buildSummaryReport(done).contains("Seller receipts at delivery"))
    assertNull(liveSummaryPayload(done,sellerSHA(raw)))
+ }
+ @Test fun compactSummaryPreservesStructuredSettlementAndPriorModernDigest(){
+   val plan=goFixturePlan()
+   val paid=applySellerPayment(plan,"sellerA",packet(plan))
+   val done=mergeSellerPayments(finished(paid),paid).copy(cashOnHand="210",remark="Sample seller PayNow: SGD 325")
+   val summary=requireNotNull(liveSummary(done))
+   assertEquals(buildSummaryReport(done),summary.report)
+   assertTrue(summary.report.endsWith("Remark: Sample seller PayNow: SGD 325"))
+   assertFalse(summary.report.contains("Runner COD (expected)"))
+   assertFalse(summary.report.contains("Runner PayNow (legacy estimate)"))
+   assertFalse(summary.report.contains("Seller receipts at delivery"))
+   assertFalse(summary.report.contains("Payment note:"))
+   assertEquals(1,summary.paymentSyncVersion)
+   assertEquals(1001L,summary.sellerDirectCents)
+   assertEquals(sellerCollections(done),summary.collections)
+   val prior=summary.copy(report=buildSummaryReport(done,true).take(4096))
+   assertTrue(prior.report.contains("Seller receipts at delivery"))
+   assertEquals(summary,prior.copy(report=summary.report))
+   val beforeHash=sellerSHA(sellerGson.toJson(prior).toByteArray(Charsets.UTF_8))
+   assertNull(liveSummaryPayload(done,beforeHash))
+   val updated=done.copy(summarySavedAt="2027-01-01T11:01:00",remark="New summary")
+   assertNotNull(liveSummaryPayload(updated,beforeHash))
+   val current=liveSummaryPayload(done,null)!!
+   assertNull(liveSummaryPayload(done,sellerSHA(current)))
  }
  @Test fun latePaymentDoesNotRewriteAlreadySentLegacySummaryAndNewBatchesUseV1(){
    val p=goFixturePlan();val legacy=finished(p)

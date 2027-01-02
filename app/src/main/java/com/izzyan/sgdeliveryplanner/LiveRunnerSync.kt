@@ -92,13 +92,20 @@ internal fun liveSummary(plan:Plan,legacy:Boolean=plan.stops.none{it.order?.sell
  fun total(payment:String)=if(legacy)delivered.filter{it.order?.paymentStatus==payment}.sumOf{it.order?.parcelPrice?.movePointRight(2)?.longValueExact()?:0}
    else requireNotNull(collections).filter{it.payment==payment}.sumOf{it.cents}
  return LiveSummaryUpload(requireNotNull(plan.sellerBatchId),requireNotNull(plan.sellerRouteSha),time,delivered.size,hold,plan.stops.size-delivered.size-hold,
- plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan,!legacy).take(4096),if(legacy)null else 1,collections?.sumOf{it.sellerReceivedCents},collections)
+ plan.stops.size,total("COD"),total("PAYNOW"),total("PAYLATER"),plan.cashOnHand,plan.remark.take(1000),buildSummaryReport(plan).take(4096),if(legacy)null else 1,collections?.sumOf{it.sellerReceivedCents},collections)
 }
 internal fun liveSummaryPayload(plan:Plan,lastSent:String?):ByteArray?{
  val summary=liveSummary(plan)?:return null
  fun bytes(x:LiveSummaryUpload)=sellerGson.toJson(x).toByteArray(Charsets.UTF_8)
  val raw=bytes(summary)
  if(sellerSHA(raw)==lastSent)return null
+ // Build 926 and earlier appended settlement metadata to the free-text report.
+ // Retain the old digest as a deduplication alias so a formatting upgrade alone
+ // never overwrites an already-accepted summary at the same timestamp.
+ if(summary.paymentSyncVersion!=null&&lastSent!=null){
+  val previous=summary.copy(report=buildSummaryReport(plan,true).take(4096))
+  if(sellerSHA(bytes(previous))==lastSent)return null
+ }
  // An existing legacy report already accepted at exactly this saved timestamp
  // cannot be replaced by another payload just because a late seller payment
  // snapshot arrived after delivery. An explicit summary save advances time.
