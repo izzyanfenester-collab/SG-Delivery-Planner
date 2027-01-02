@@ -23,9 +23,13 @@ fun singleDeliveryReportText(stop: Stop, index: Int, generated: String): String 
     appendLine("Phone : ${displayCustomerPhone(stop.order?.phoneNumber)}")
     appendLine("Address : ${customerAddress(stop)}")
     appendLine("Parcel Price : ${orderPrice(stop.order)}")
-    if(sellerConfirmedPaid(stop.order))appendLine("Payment confirmed by seller; no collection.")
-    else sellerPaymentLabel(stop.order)?.let{appendLine(it)}
-    sellerOutstandingLabel(stop.order)?.let{appendLine(it)}
+    // The report already shows Parcel Price and the existing payment-mode stamp.
+    // Omit redundant COD collection and unconfirmed PayNow outstanding labels
+    // here only; never change the underlying settlement or live-sync state.
+    val mode = effectivePayment(stop.order)
+    if (sellerConfirmedPaid(stop.order)) appendLine("Payment confirmed by seller; no collection.")
+    else if (mode != "COD" && mode != "PAYNOW") sellerPaymentLabel(stop.order)?.let { appendLine(it) }
+    if (mode != "PAYNOW") sellerOutstandingLabel(stop.order)?.let { appendLine(it) }
     if(sellerPaymentChangedAfterDelivery(stop.order))appendLine("Payment changed after delivery; reconcile collection.")
     if(stop.order?.sellerPayment!=null)appendLine("Seller payment as last synced")
     holdDetails(stop)?.let { appendLine("On hold: $it") }

@@ -44,6 +44,21 @@ class SellerPaymentLive922Test {
    }
   }
   assertBothPages("Cash on Delivery")
+  fun assertReportPreview(mode:String){
+   val stop=vm.route!!.stops.first()
+   assertEquals(mode,effectivePayment(stop.order))
+   val text=singleDeliveryReportText(stop,0,"TEST ONLY")
+   assertTrue(text.contains("Parcel Price : $55.00"))
+   assertFalse(text.contains("COD TO COLLECT"))
+   assertFalse(text.contains("PAYMENT PENDING"))
+   assertFalse(text.contains("Outstanding:"))
+   ui.runOnIdle{vm.deliveryReportOrderId=stop.orderId}
+   ui.waitUntil(20000){ui.onAllNodesWithContentDescription("Delivery Report 460011").fetchSemanticsNodes().isNotEmpty()}
+   ui.onNodeWithContentDescription("Delivery Report 460011").assertExists()
+   ui.onAllNodesWithText("Share Report").onLast().assertIsEnabled()
+   ui.onNodeWithText("Close").performClick()
+  }
+  assertReportPreview("COD")
   val packet=SellerPaymentPacket("SG-DELIVERY-PAYMENT-1","B-QA922","a".repeat(64),listOf(SellerPaymentRow(1,"QA-1","S270101001","PAYNOW",5500,5500,true,"2027-01-01T02:01:00Z")))
   val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
   // Different Repository, same Room DB as actual RunnerLiveWorker.
@@ -68,6 +83,7 @@ class SellerPaymentLive922Test {
   runBlocking{assertTrue(Repository(app).dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(correction).toByteArray()))}
   ui.waitUntil(20000){vm.route?.stops?.firstOrNull()?.order?.let{sellerOutstanding(it)==5200L&&!sellerConfirmedPaid(it)}==true}
   assertBothPages("PayNow")
+  assertReportPreview("PAYNOW")
   // Click the exact entry point on both screens. Emulator has no WhatsApp installed;
   // verify the fallback chooser and the editable intent URI, never send a real message.
   for(page in listOf("Route","Delivery")){

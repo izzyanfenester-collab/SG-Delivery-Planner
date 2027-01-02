@@ -153,6 +153,95 @@ class DeliveryReportPostal906Test {
         assertEquals(PlanJson.encode(checked),PlanJson.encode(saved))
     }
 
+    @Test fun compactSellerCodAndPayNowReportsRetainPriceStampsProofAndSavedPayments() {
+        val store = OrderProofStore(app)
+        val source = File(app.cacheDir, "b925-synthetic-proof.png")
+        val marker = Bitmap.createBitmap(160, 200, Bitmap.Config.ARGB_8888)
+        marker.eraseColor(android.graphics.Color.CYAN)
+        source.outputStream().use { assertTrue(marker.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        marker.recycle()
+        val paymentProof = store.import(Uri.fromFile(source), ProofKind.PAYMENT)
+        val deliveryProof = store.import(Uri.fromFile(source), ProofKind.DELIVERY)
+        val at = "2027-01-02T02:00:00Z"
+        try {
+            for (mode in listOf("COD", "PAYNOW")) {
+                val original = sample("460011", "DELIVERED", mode, "B925-$mode")
+                val raw = original.order!!.copy(
+                    sellerAwb = if (mode == "COD") "S270102001" else "S270102002",
+                    sellerSequence = if (mode == "COD") 1 else 2,
+                    parcelPrice = BigDecimal("55.00"),
+                    paymentProofFileId = if (mode == "COD") paymentProof else null,
+                    proofFileId = deliveryProof
+                )
+                for (received in listOf(null, 0L, 2000L)) {
+                    val order = raw.copy(sellerPayment = received?.let {
+                        SellerPaymentState(mode, 5500, it, false, at)
+                    })
+                    val stop = original.copy(order = order)
+                    val plan = Plan("b925-$mode", timestamp, timestamp, 10, "Normal",
+                        listOf(stop), Leg(0.0, 0.0, 0.0), timestamp, emptyList())
+                    val before = PlanJson.encode(plan)
+                    val restored = PlanJson.decode(before).stops.single()
+                    val price = "Parcel Price : $55.00"
+                    val text = singleDeliveryReportText(restored, 0, generated)
+                    val expected = buildString {
+                        appendLine("Delivery Report")
+                        appendLine("460011")
+                        appendLine("AWB : ${order.sellerAwb}")
+                        appendLine("Customer : Sample Customer")
+                        appendLine("Phone : +65 0000 0000")
+                        appendLine("Address : ${raw.fullAddress}")
+                        appendLine(price)
+                        if (received != null) appendLine("Seller payment as last synced")
+                        appendLine("Report generated: $generated (Singapore)")
+                    }
+                    assertEquals(expected, text)
+                    for (forbidden in listOf("COD TO COLLECT", "PAYMENT PENDING", "Outstanding:")) {
+                        assertFalse(text.contains(forbidden))
+                    }
+                    assertEquals(if (mode == "COD") "Cash On Delivery" else "PayNow", paymentModeBadge(order)?.label)
+                    assertEquals(5500L - (received ?: 0L), sellerOutstanding(order))
+                    assertFalse(sellerConfirmedPaid(order))
+                    assertEquals(if (mode == "COD") 5500L - (received ?: 0L) else 0L, collectionSnapshot(order).cents)
+                    assertEquals(order.proofFileId, restored.order!!.proofFileId)
+                    assertEquals(order.paymentProofFileId, restored.order!!.paymentProofFileId)
+                    if (received == null) {
+                        // Exercise the actual PNG generation and FileProvider sharing, with
+                        // the same synthetic proof for both preview and re-opened history.
+                        val preview = generateSingleDeliveryReport(app, stop, 0)
+                        val history = generateSingleDeliveryReport(app, restored, 0)
+                        assertArrayEquals(preview.readBytes(), history.readBytes())
+                        val intent = singleDeliveryShareIntent(app, history)
+                        val uri = requireNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+                        assertArrayEquals(preview.readBytes(), app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+                        val image = requireNotNull(BitmapFactory.decodeFile(preview.absolutePath))
+                        assertEquals(1080, image.width)
+                        assertTrue(image.height > 600)
+                        // Both reports must contain the cyan proof pixels in the actual bitmap.
+                        assertTrue((0 until image.height step 8).any { y ->
+                            (0 until image.width step 8).any { x -> image.getPixel(x, y).let { pixel -> android.graphics.Color.red(pixel) < 20 && android.graphics.Color.green(pixel) > 235 && android.graphics.Color.blue(pixel) > 235 } }
+                        })
+                        image.recycle()
+                        preview.copyTo(File("build/reports/b925-${mode.lowercase()}-report.png"), overwrite = true)
+                    }
+                    assertEquals(before, PlanJson.encode(plan))
+                }
+            }
+            val base = sample("460011", "DELIVERED", "COD", "QA")
+            val confirmed = base.copy(order = base.order!!.copy(sellerAwb = "QA001",
+                sellerPayment = SellerPaymentState("PAYNOW", 5000L, 5000L, true, at)))
+            assertTrue(singleDeliveryReportText(confirmed, 0, generated).contains("Payment confirmed by seller; no collection."))
+            assertEquals("PayNow", paymentModeBadge(confirmed.order)?.label)
+            val later = base.copy(order = base.order!!.copy(sellerAwb = "QA002",
+                sellerPayment = SellerPaymentState("PAYLATER", 5000L, 0L, false, at)))
+            assertTrue(singleDeliveryReportText(later, 0, generated).contains("PAYLATER · seller collection pending"))
+            assertTrue(singleDeliveryReportText(later, 0, generated).contains("Outstanding: S$50.00"))
+        } finally {
+            store.delete(paymentProof)
+            store.delete(deliveryProof)
+        }
+    }
+
     @Test fun historyAndShareUseIdenticalPngWithoutChangingSavedStops() {
         // Public CI uses a bundled image as test proof. No customer photos or personal details.
         val file=File(app.cacheDir,"sample-proof.png")
