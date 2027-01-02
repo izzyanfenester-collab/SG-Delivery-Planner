@@ -37,7 +37,7 @@ fun deliveryMessageMismatch(order: CustomerOrder): String? {
     val totalLabel = Regex("(?i)^[^\\p{L}\\p{N}]*(?:Total|Amount)\\s*:\\s*(.*)$")
     val amountPattern = Regex("(?i)^(?:S\\$\\s*|SGD\\s*|\\$\\s*)?([0-9]+(?:\\.[0-9]{1,2})?)(?![0-9.])")
     val modePattern = Regex("(?i)\\b(COD|PAYNOW)\\b")
-    val method = order.paymentStatus?.trim()?.uppercase(Locale.ENGLISH)
+    val method = effectivePayment(order)?.trim()?.uppercase(Locale.ENGLISH)
     for (line in original.lineSequence()) {
         val total = totalLabel.matchEntire(line.trim())?.groupValues?.get(1) ?: continue
         val rawMethod = modePattern.find(total)?.value?.uppercase(Locale.ENGLISH)
@@ -111,7 +111,10 @@ fun deliveryWhatsAppMessageDraft(stop: Stop, payNowConfirmed: Boolean = false): 
             appendLine()
             appendLine()
         }
-        appendLine(if(order.sellerPayment!=null) "Original Order Details (dispatch snapshot; follow payment information above):" else "Order Details :")
+        // For live seller orders go straight from ETA to the original order block,
+        // with no extra dispatch-snapshot heading. A conflicting payment method
+        // is reviewed in-app, not by adding extra wording to the customer's draft.
+        if (order.sellerPayment == null) appendLine("Order Details :")
         appendLine("=================================")
         appendLine(original)
         appendLine("=================================")

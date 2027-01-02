@@ -99,7 +99,7 @@ class SellerPaymentSyncTest {
   assertEquals(corrected,applySellerPayment(corrected,"sellerA",confirm))
  }
  @Test fun testPackageCannotPairWithProductionProject(){
-  for(pkg in listOf("com.izzyan.sgdeliveryplanner.testing.b922","com.izzyan.sgdeliveryplanner.testing.b923","com.izzyan.sgdeliveryplanner.testing.b924","com.izzyan.sgdeliveryplanner.testing.b925")){
+  for(pkg in listOf("com.izzyan.sgdeliveryplanner.testing.b922","com.izzyan.sgdeliveryplanner.testing.b923","com.izzyan.sgdeliveryplanner.testing.b924","com.izzyan.sgdeliveryplanner.testing.b925","com.izzyan.sgdeliveryplanner.testing.b926")){
    requireRunnerPaymentProject(pkg,RUNNER_PAYMENT_STAGING_PROJECT)
    assertTrue(runCatching{requireRunnerPaymentProject(pkg,"production-project")}.isFailure)
   }

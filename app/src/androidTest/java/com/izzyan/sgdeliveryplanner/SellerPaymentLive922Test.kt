@@ -44,6 +44,27 @@ class SellerPaymentLive922Test {
    }
   }
   assertBothPages("Cash on Delivery")
+  val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+  val initialCod=SellerPaymentPacket("SG-DELIVERY-PAYMENT-1","B-QA922","a".repeat(64),
+   listOf(SellerPaymentRow(1,"QA-1","S270101001","COD",5500,0,false,"2027-01-01T02:00:00Z")))
+  runBlocking { assertTrue(Repository(app).dao.applyPaymentPacket(route.id,"sellerQA",sellerGson.toJson(initialCod).toByteArray())) }
+  ui.waitUntil(20000){vm.route?.stops?.firstOrNull()?.order?.sellerPayment?.payment=="COD"}
+  for(page in listOf("Route","Delivery")){
+   ui.runOnIdle{vm.screen=page}
+   ui.waitUntil(20000){ui.onAllNodesWithText("Send message").fetchSemanticsNodes().isNotEmpty()}
+   ui.onNodeWithText("Send message").performClick()
+   ui.onNodeWithText("Choose WhatsApp").assertExists()
+   val latest=vm.route!!.stops.first()
+   val draft=deliveryWhatsAppMessageDraft(latest)!!
+   assertTrue(draft.contains("COD Amount: S$55.00"))
+   assertFalse(draft.contains("Original Order Details"))
+   assertFalse(draft.contains("dispatch snapshot"))
+   assertTrue(draft.contains("=================================\n" + latest.order!!.originalMessage))
+   for(choice in WhatsAppChoice.entries){
+    assertEquals(draft,customerWhatsAppIntent(latest.order!!.phoneNumber!!,choice,draft).data!!.getQueryParameter("text"))
+   }
+   ui.onNodeWithText("Cancel").performClick()
+  }
   fun assertReportPreview(mode:String){
    val stop=vm.route!!.stops.first()
    assertEquals(mode,effectivePayment(stop.order))
@@ -60,7 +81,6 @@ class SellerPaymentLive922Test {
   }
   assertReportPreview("COD")
   val packet=SellerPaymentPacket("SG-DELIVERY-PAYMENT-1","B-QA922","a".repeat(64),listOf(SellerPaymentRow(1,"QA-1","S270101001","PAYNOW",5500,5500,true,"2027-01-01T02:01:00Z")))
-  val app=InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
   // Different Repository, same Room DB as actual RunnerLiveWorker.
   runBlocking{
    val worker=Repository(app)
@@ -90,12 +110,17 @@ class SellerPaymentLive922Test {
    ui.runOnIdle{vm.screen=page}
    ui.waitUntil(20000){ui.onAllNodesWithText("Send message").fetchSemanticsNodes().isNotEmpty()}
    ui.onNodeWithText("Send message").performClick()
+   ui.onNodeWithText("Review order details").assertExists()
+   ui.onNodeWithText("Review in WhatsApp").performClick()
    ui.onNodeWithText("Choose WhatsApp").assertExists()
    val latest=vm.route!!.stops.first()
    val draft=deliveryWhatsAppMessageDraft(latest)!!
    assertTrue(draft.contains("💰 *Payment method: PayNow*"))
    assertFalse(draft.contains("payment pending",ignoreCase=true))
    assertFalse(draft.contains("verify with seller",ignoreCase=true))
+   assertFalse(draft.contains("Original Order Details"))
+   assertFalse(draft.contains("dispatch snapshot"))
+   assertTrue(draft.contains("=================================\n" + latest.order!!.originalMessage))
    for(choice in WhatsAppChoice.entries){
     assertEquals(draft,customerWhatsAppIntent(latest.order!!.phoneNumber!!,choice,draft).data!!.getQueryParameter("text"))
    }

@@ -153,6 +153,23 @@ class DeliveryWhatsAppDraftTest {
         assertFalse(neutral.contains("Paid via PayNow"))
     }
 
+    @Test fun liveSellerCodExactlyRemovesOnlyExtraHeading() {
+        val cod = stop()
+        val order = cod.order!!.copy(sellerAwb="S270102001", sellerSequence=1,
+            sellerPayment=SellerPaymentState("COD",6800,0,false,"2027-01-02T01:00:00Z"))
+        val live = cod.copy(order=order)
+        val expected = deliveryWhatsAppMessageDraft(cod)!!.replace("Order Details :\n", "")
+        assertEquals(expected, deliveryWhatsAppMessageDraft(live))
+        assertNull(deliveryMessageMismatch(order))
+        assertEquals(original, order.originalMessage)
+        val rawPay = original.replace("(COD)","(PAYNOW)")
+        val pay = stop("PAYNOW",raw=rawPay)
+        val livePay = pay.copy(order=pay.order!!.copy(sellerAwb="S270102002",sellerSequence=2,
+            sellerPayment=SellerPaymentState("PAYNOW",6800,0,false,"2027-01-02T01:00:00Z")))
+        assertEquals(deliveryWhatsAppMessageDraft(pay)!!.replace("Order Details :\n",""),deliveryWhatsAppMessageDraft(livePay))
+        assertNull(deliveryMessageMismatch(livePay.order!!))
+    }
+
     @Test fun sellerLiveUpdatesRetainVerifiedPriorWordingAndDispatchSnapshot() {
         val cod = stop()
         val imported = cod.order!!.copy(sellerAwb="S270102001", sellerSequence=1)
@@ -164,7 +181,10 @@ class DeliveryWhatsAppDraftTest {
         assertFalse(neutral.contains("verify with seller", ignoreCase=true))
         assertFalse(neutral.contains("COD Amount"))
         assertFalse(neutral.contains("Paid via PayNow"))
-        assertTrue(neutral.contains("Original Order Details (dispatch snapshot; follow payment information above):"))
+        assertFalse(neutral.contains("Original Order Details"))
+        assertFalse(neutral.contains("dispatch snapshot"))
+        assertTrue(neutral.contains("10:34 AM – 10:44 AM*\n\n\n=================================\n" + original))
+        assertNotNull(deliveryMessageMismatch(changed.order!!))
         assertTrue(neutral.contains(original))
         val paid = changed.copy(order=changed.order!!.copy(sellerPayment=pending.copy(receivedCents=6800,confirmed=true)))
         val confirmed = deliveryWhatsAppMessageDraft(paid)!!
